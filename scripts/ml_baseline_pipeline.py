@@ -21,6 +21,7 @@ is used as the primary test because it represents future accidents.
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import sys
 import time
@@ -37,6 +38,8 @@ from sklearn.metrics import (
     classification_report,
     confusion_matrix,
     f1_score,
+    log_loss,
+    roc_curve,
     roc_auc_score,
 )
 from sklearn.model_selection import train_test_split
@@ -102,7 +105,9 @@ class XGBSeverityClassifier(BaseEstimator, ClassifierMixin):
 def score_values(model, X):
     """Return a score matrix for multiclass ROC-AUC when available."""
     if hasattr(model, "predict_proba"):
-        return model.predict_proba(X)
+        scores = np.asarray(model.predict_proba(X), dtype=float)
+        scores = np.clip(scores, 1e-15, None)
+        return scores / scores.sum(axis=1, keepdims=True)
     if hasattr(model, "decision_function"):
         scores = model.decision_function(X)
         if scores.ndim == 1:
@@ -116,6 +121,8 @@ def score_values(model, X):
 
 
 def metric_row(model_name, split_name, y_true, y_pred, scores, elapsed):
+    y_true = np.asarray(y_true, dtype=float)
+    y_pred = np.asarray(y_pred, dtype=float)
     row = {
         "model": model_name,
         "split": split_name,
@@ -124,18 +131,67 @@ def metric_row(model_name, split_name, y_true, y_pred, scores, elapsed):
         "balanced_accuracy": balanced_accuracy_score(y_true, y_pred),
         "macro_f1": f1_score(y_true, y_pred, average="macro", labels=LABELS),
         "weighted_f1": f1_score(y_true, y_pred, average="weighted"),
+        # Severity is ordinal (1 < 2 < 3 < 4), so RMSE is a useful secondary
+        # metric: it penalizes a prediction of 4 for a true 1 more than a
+        # prediction of 2. It must not replace macro-F1 for class imbalance.
+        "hard_label_rmse": float(np.sqrt(np.mean((y_true - y_pred) ** 2))),
+        "expected_severity_rmse": np.nan,
+        "multiclass_log_loss": np.nan,
         "roc_auc_macro_ovr": np.nan,
+        "roc_auc_severity_1": np.nan,
+        "roc_auc_severity_2": np.nan,
+        "roc_auc_severity_3": np.nan,
+        "roc_auc_severity_4": np.nan,
     }
     if scores is not None:
         try:
+            scores = np.asarray(scores, dtype=float)
+            expected_severity = scores @ LABELS.astype(float)
+            row["expected_severity_rmse"] = float(
+                np.sqrt(np.mean((y_true - expected_severity) ** 2))
+            )
+            row["multiclass_log_loss"] = log_loss(y_true, scores, labels=LABELS)
             row["roc_auc_macro_ovr"] = roc_auc_score(
                 y_true, scores, multi_class="ovr", average="macro", labels=LABELS
             )
+            for i, label in enumerate(LABELS):
+                row[f"roc_auc_severity_{label}"] = roc_auc_score(
+                    (y_true == label).astype(int), scores[:, i]
+                )
         except ValueError:
             # Some small validation samples can lack a class. Other metrics are
             # still valid and are retained in the exported files.
             pass
     return row
+
+
+def roc_curve_rows(model_name, split_name, y_true, scores):
+    """Return one-vs-rest ROC curve points for every severity class."""
+    if scores is None:
+        return []
+    rows = []
+    for i, label in enumerate(LABELS):
+        try:
+            fpr, tpr, thresholds = roc_curve(
+                (np.asarray(y_true) == label).astype(int), scores[:, i]
+            )
+        except ValueError:
+            continue
+        for point, (fpr_value, tpr_value, threshold) in enumerate(
+            zip(fpr, tpr, thresholds)
+        ):
+            rows.append(
+                {
+                    "model": model_name,
+                    "split": split_name,
+                    "positive_class": int(label),
+                    "point": point,
+                    "fpr": float(fpr_value),
+                    "tpr": float(tpr_value),
+                    "threshold": float(threshold) if np.isfinite(threshold) else np.nan,
+                }
+            )
+    return rows
 
 
 def make_preprocessors(X):
@@ -144,14 +200,14 @@ def make_preprocessors(X):
     onehot = ColumnTransformer(
         [
             ("num", StandardScaler(), numeric),
-            ("cat", OneHotEncoder(handle_unknown="ignore", min_frequency=10), categorical),
+            ("cat", OneHotEncoder(handle_unknown="ignore", min_frequency=10, dtype=np.float32), categorical),
         ],
         remainder="drop",
     )
     ordinal = ColumnTransformer(
         [
             ("num", "passthrough", numeric),
-            ("cat", OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1), categorical),
+            ("cat", OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1, dtype=np.float32), categorical),
         ],
         remainder="drop",
     )
@@ -247,14 +303,28 @@ def build_models(X_fit, seed):
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--train-sample", type=int, default=400_000)
-    parser.add_argument("--validation-sample", type=int, default=100_000)
-    parser.add_argument("--test-sample", type=int, default=100_000)
+    # Zero means "use every available row".  The old defaults were smoke-test
+    # caps and could silently produce a sample-only benchmark.
+    parser.add_argument("--train-sample", type=int, default=0)
+    parser.add_argument("--validation-sample", type=int, default=0)
+    parser.add_argument("--test-sample", type=int, default=0)
+    parser.add_argument(
+        "--validation-fraction", type=float, default=0.15,
+        help="Used only when --validation-sample=0; fraction of chronological training rows.",
+    )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--data-path", type=Path, default=DEFAULT_DATA_PATH)
     parser.add_argument("--stats-path", type=Path, default=DEFAULT_STATS_PATH)
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     return parser.parse_args()
+
+
+def load_split(path, columns, split_name):
+    """Read one parquet split at a time to keep the full run memory-bounded."""
+    import pyarrow.dataset as ds
+    dataset = ds.dataset(path, format="parquet")
+    table = dataset.to_table(columns=columns, filter=ds.field("Split_Time") == split_name)
+    return table.to_pandas()
 
 
 def main():
@@ -264,78 +334,88 @@ def main():
         dict.fromkeys(uc.feature_columns() + ["Start_Month", "Severity", "Split_Time"])
     )
     print(f"Loading {len(feature_cols)} columns from cleaned Parquet parts...", flush=True)
-    raw = uc.load_clean(args.data_path, columns=feature_cols)
     stats = uc.load_imputation_stats(args.stats_path)
-
+    raw = uc.load_clean(args.data_path, columns=feature_cols)
     train_raw = raw[raw["Split_Time"] == "train"].copy()
     test_raw = raw[raw["Split_Time"] == "test"].copy()
+    if args.train_sample < 0 or args.validation_sample < 0 or args.test_sample < 0:
+        raise ValueError("Sample sizes must be non-negative; use 0 for all rows.")
+    if not 0 < args.validation_fraction < 1:
+        raise ValueError("--validation-fraction must be between 0 and 1.")
     if args.train_sample > len(train_raw):
         raise ValueError(f"--train-sample exceeds available chronological training rows: {len(train_raw):,}")
-    if args.test_sample > len(test_raw):
-        raise ValueError(f"--test-sample exceeds available chronological test rows: {len(test_raw):,}")
 
-    train_raw, _ = train_test_split(
-        train_raw,
-        train_size=args.train_sample,
-        stratify=train_raw["Severity"],
-        random_state=args.seed,
-    )
-    test_raw, _ = train_test_split(
-        test_raw,
-        train_size=args.test_sample,
-        stratify=test_raw["Severity"],
-        random_state=args.seed,
-    )
-    fit_raw, val_raw = train_test_split(
-        train_raw,
-        test_size=args.validation_sample,
-        stratify=train_raw["Severity"],
-        random_state=args.seed,
-    )
+    if args.train_sample:
+        train_raw, _ = train_test_split(train_raw, train_size=args.train_sample,
+                                        stratify=train_raw["Severity"], random_state=args.seed)
+    validation_size = args.validation_sample or args.validation_fraction
+    fit_raw, val_raw = train_test_split(train_raw, test_size=validation_size,
+                                        stratify=train_raw["Severity"], random_state=args.seed)
 
     X_fit, y_fit = uc.build_model_frame(fit_raw, stats)
-    X_val, y_val = uc.build_model_frame(val_raw, stats)
-    X_test, y_test = uc.build_model_frame(test_raw, stats)
+    validation_count, test_count = len(val_raw), len(test_raw)
+    del raw, train_raw, fit_raw
+    gc.collect()
+
+    if args.test_sample > len(test_raw):
+        raise ValueError(f"--test-sample exceeds available chronological test rows: {len(test_raw):,}")
+    if args.test_sample:
+        test_raw, _ = train_test_split(test_raw, train_size=args.test_sample,
+                                       stratify=test_raw["Severity"], random_state=args.seed)
     print(
-        f"Samples: fit={len(X_fit):,}, validation={len(X_val):,}, "
-        f"chronological_test={len(X_test):,}",
+        f"Samples: fit={len(X_fit):,}, validation={validation_count:,}, "
+        f"chronological_test={test_count:,}",
         flush=True,
     )
 
-    models = build_models(X_fit, args.seed)
+    model_names = list(build_models(X_fit, args.seed))
     validation_rows = []
     chronological_rows = []
-    fitted_models = {}
-    for name, model in models.items():
+    roc_rows = []
+    for name in model_names:
         print(f"Training {name}...", flush=True)
+        model = build_models(X_fit, args.seed)[name]
         start = time.perf_counter()
         model.fit(X_fit, y_fit)
         fit_seconds = time.perf_counter() - start
-        fitted_models[name] = model
 
+        X_val, y_val = uc.build_model_frame(val_raw, stats)
         val_pred = model.predict(X_val)
         val_scores = score_values(model, X_val)
         validation_rows.append(
             metric_row(name, "validation", y_val, val_pred, val_scores, fit_seconds)
         )
+        roc_rows.extend(roc_curve_rows(name, "validation", y_val, val_scores))
+        del X_val, y_val, val_pred, val_scores
+        gc.collect()
 
+        X_test, y_test = uc.build_model_frame(test_raw, stats)
         test_pred = model.predict(X_test)
         test_scores = score_values(model, X_test)
         chronological_rows.append(
             metric_row(name, "chronological_test_from_fit", y_test, test_pred, test_scores, fit_seconds)
         )
+        roc_rows.extend(roc_curve_rows(name, "chronological_test_from_fit", y_test, test_scores))
+        del X_test, y_test, model, test_pred, test_scores
+        gc.collect()
 
     validation = pd.DataFrame(validation_rows).sort_values("macro_f1", ascending=False)
     chronological = pd.DataFrame(chronological_rows).sort_values("macro_f1", ascending=False)
     validation.to_csv(args.out_dir / "all_models_validation_metrics.csv", index=False)
     chronological.to_csv(args.out_dir / "all_models_chronological_metrics.csv", index=False)
+    pd.DataFrame(roc_rows).to_csv(args.out_dir / "all_models_roc_curve_points.csv", index=False)
 
     best_name = str(validation.iloc[0]["model"])
     print(f"Best validation model by macro-F1: {best_name}", flush=True)
 
     # Follow the course workflow: refit only the selected model on all available
     # chronological-training sample rows, then test once on the future holdout.
-    X_dev, y_dev = uc.build_model_frame(train_raw, stats)
+    X_val, y_val = uc.build_model_frame(val_raw, stats)
+    X_test, y_test = uc.build_model_frame(test_raw, stats)
+    del val_raw, test_raw
+    X_dev = pd.concat([X_fit, X_val], ignore_index=True)
+    y_dev = pd.concat([y_fit, y_val], ignore_index=True)
+    gc.collect()
     best_model = build_models(X_dev, args.seed)[best_name]
     start = time.perf_counter()
     best_model.fit(X_dev, y_dev)
@@ -345,7 +425,13 @@ def main():
     best_row = metric_row(
         best_name, "chronological_test_refit", y_test, best_pred, best_scores, refit_seconds
     )
+    selected_roc_rows = roc_curve_rows(
+        best_name, "chronological_test_refit", y_test, best_scores
+    )
     pd.DataFrame([best_row]).to_csv(args.out_dir / "selected_model_test_metrics.csv", index=False)
+    pd.DataFrame(selected_roc_rows).to_csv(
+        args.out_dir / "selected_model_roc_curve_points.csv", index=False
+    )
     pd.DataFrame(
         confusion_matrix(y_test, best_pred, labels=LABELS),
         index=[f"true_{x}" for x in LABELS],
@@ -359,13 +445,15 @@ def main():
 
     summary = {
         "seed": args.seed,
-        "models": list(models),
+        "models": model_names,
         "feature_count": len(X_fit.columns),
         "features": list(X_fit.columns),
         "fit_sample": len(X_fit),
         "validation_sample": len(X_val),
         "development_sample": len(X_dev),
         "chronological_test_sample": len(X_test),
+        "full_parquet_run": not any((args.train_sample, args.validation_sample, args.test_sample)),
+        "data_path": str(args.data_path),
         "selection_metric": "macro_f1",
         "selected_model": best_name,
         "selected_model_test_metrics": best_row,
