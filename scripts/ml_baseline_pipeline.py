@@ -9,6 +9,11 @@ Models
 * Logistic Regression
 * Support Vector Machine (LinearSVC)
 
+Target
+------
+The original four-level ``Severity`` target is converted to two classes:
+Severity 1--2 = ``0`` (less severe) and Severity 3--4 = ``1`` (more severe).
+
 The script is intended to run from the repository root:
 
     python scripts/ml_baseline_pipeline.py
@@ -59,7 +64,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "cleaning")
 import us_accidents_cleaning as uc  # noqa: E402
 
 
-LABELS = np.array([1, 2, 3, 4])
+LABELS = np.array([0, 1])
+CLASS_NAMES = ["less_severe_1_2", "more_severe_3_4"]
 DEFAULT_SEED = 230
 DEFAULT_DATA_PATH = Path("data/processed/us_accidents_clean")
 DEFAULT_STATS_PATH = Path("data/processed/imputation_stats.csv")
@@ -67,7 +73,7 @@ DEFAULT_OUT_DIR = Path("results/ml_baseline")
 
 
 class XGBSeverityClassifier(BaseEstimator, ClassifierMixin):
-    """Small adapter because XGBoost expects class labels 0..n-1."""
+    """XGBoost adapter for binary less-severe/more-severe labels."""
 
     def __init__(self, seed: int):
         self.seed = seed
@@ -78,8 +84,7 @@ class XGBSeverityClassifier(BaseEstimator, ClassifierMixin):
             min_child_weight=5,
             subsample=0.85,
             colsample_bytree=0.85,
-            objective="multi:softprob",
-            num_class=4,
+            objective="binary:logistic",
             eval_metric="mlogloss",
             tree_method="hist",
             n_jobs=-1,
@@ -88,22 +93,22 @@ class XGBSeverityClassifier(BaseEstimator, ClassifierMixin):
         self.classes_ = LABELS.copy()
 
     def fit(self, X, y):
-        y0 = np.asarray(y, dtype=int) - 1
-        counts = np.bincount(y0, minlength=4)
-        weights = len(y0) / (4 * counts)
+        y0 = np.asarray(y, dtype=int)
+        counts = np.bincount(y0, minlength=2)
+        weights = len(y0) / (2 * counts)
         sample_weight = weights[y0]
         self.model.fit(X, y0, sample_weight=sample_weight)
         return self
 
     def predict(self, X):
-        return self.model.predict(X).astype(int) + 1
+        return self.model.predict(X).astype(int)
 
     def predict_proba(self, X):
         return self.model.predict_proba(X)
 
 
 def score_values(model, X):
-    """Return a score matrix for multiclass ROC-AUC when available."""
+    """Return a two-column probability-like score matrix."""
     if hasattr(model, "predict_proba"):
         scores = np.asarray(model.predict_proba(X), dtype=float)
         scores = np.clip(scores, 1e-15, None)
@@ -131,33 +136,23 @@ def metric_row(model_name, split_name, y_true, y_pred, scores, elapsed):
         "balanced_accuracy": balanced_accuracy_score(y_true, y_pred),
         "macro_f1": f1_score(y_true, y_pred, average="macro", labels=LABELS),
         "weighted_f1": f1_score(y_true, y_pred, average="weighted"),
-        # Severity is ordinal (1 < 2 < 3 < 4), so RMSE is a useful secondary
-        # metric: it penalizes a prediction of 4 for a true 1 more than a
-        # prediction of 2. It must not replace macro-F1 for class imbalance.
+        # RMSE is secondary because the task is binary classification.
         "hard_label_rmse": float(np.sqrt(np.mean((y_true - y_pred) ** 2))),
         "expected_severity_rmse": np.nan,
-        "multiclass_log_loss": np.nan,
+        "log_loss": np.nan,
         "roc_auc_macro_ovr": np.nan,
-        "roc_auc_severity_1": np.nan,
-        "roc_auc_severity_2": np.nan,
-        "roc_auc_severity_3": np.nan,
-        "roc_auc_severity_4": np.nan,
+        "roc_auc_less_severe_1_2": np.nan,
+        "roc_auc_more_severe_3_4": np.nan,
     }
     if scores is not None:
         try:
             scores = np.asarray(scores, dtype=float)
             expected_severity = scores @ LABELS.astype(float)
-            row["expected_severity_rmse"] = float(
-                np.sqrt(np.mean((y_true - expected_severity) ** 2))
-            )
-            row["multiclass_log_loss"] = log_loss(y_true, scores, labels=LABELS)
-            row["roc_auc_macro_ovr"] = roc_auc_score(
-                y_true, scores, multi_class="ovr", average="macro", labels=LABELS
-            )
-            for i, label in enumerate(LABELS):
-                row[f"roc_auc_severity_{label}"] = roc_auc_score(
-                    (y_true == label).astype(int), scores[:, i]
-                )
+            row["expected_severity_rmse"] = float(np.sqrt(np.mean((y_true - expected_severity) ** 2)))
+            row["log_loss"] = log_loss(y_true, scores, labels=LABELS)
+            row["roc_auc_macro_ovr"] = roc_auc_score(y_true, scores[:, 1])
+            row["roc_auc_less_severe_1_2"] = roc_auc_score(y_true == 0, scores[:, 0])
+            row["roc_auc_more_severe_3_4"] = roc_auc_score(y_true == 1, scores[:, 1])
         except ValueError:
             # Some small validation samples can lack a class. Other metrics are
             # still valid and are retained in the exported files.
@@ -166,31 +161,21 @@ def metric_row(model_name, split_name, y_true, y_pred, scores, elapsed):
 
 
 def roc_curve_rows(model_name, split_name, y_true, scores):
-    """Return one-vs-rest ROC curve points for every severity class."""
+    """Return ROC curve points for the more-severe class."""
     if scores is None:
         return []
     rows = []
-    for i, label in enumerate(LABELS):
-        try:
-            fpr, tpr, thresholds = roc_curve(
-                (np.asarray(y_true) == label).astype(int), scores[:, i]
-            )
-        except ValueError:
-            continue
-        for point, (fpr_value, tpr_value, threshold) in enumerate(
-            zip(fpr, tpr, thresholds)
-        ):
-            rows.append(
-                {
-                    "model": model_name,
-                    "split": split_name,
-                    "positive_class": int(label),
-                    "point": point,
-                    "fpr": float(fpr_value),
-                    "tpr": float(tpr_value),
-                    "threshold": float(threshold) if np.isfinite(threshold) else np.nan,
-                }
-            )
+    try:
+        fpr, tpr, thresholds = roc_curve(np.asarray(y_true), scores[:, 1])
+    except ValueError:
+        return rows
+    for point, (fpr_value, tpr_value, threshold) in enumerate(zip(fpr, tpr, thresholds)):
+        rows.append({
+            "model": model_name, "split": split_name,
+            "positive_class": "more_severe_3_4", "point": point,
+            "fpr": float(fpr_value), "tpr": float(tpr_value),
+            "threshold": float(threshold) if np.isfinite(threshold) else np.nan,
+        })
     return rows
 
 
@@ -319,6 +304,11 @@ def parse_args():
     return parser.parse_args()
 
 
+def binary_severity(y):
+    """Map Severity 1--2 to 0 and Severity 3--4 to 1."""
+    return (np.asarray(y, dtype=np.int8) >= 3).astype(np.int8)
+
+
 def load_split(path, columns, split_name):
     """Read one parquet split at a time to keep the full run memory-bounded."""
     import pyarrow.dataset as ds
@@ -352,7 +342,8 @@ def main():
     fit_raw, val_raw = train_test_split(train_raw, test_size=validation_size,
                                         stratify=train_raw["Severity"], random_state=args.seed)
 
-    X_fit, y_fit = uc.build_model_frame(fit_raw, stats)
+    X_fit, y_fit_raw = uc.build_model_frame(fit_raw, stats)
+    y_fit = binary_severity(y_fit_raw)
     validation_count, test_count = len(val_raw), len(test_raw)
     del raw, train_raw, fit_raw
     gc.collect()
@@ -379,24 +370,26 @@ def main():
         model.fit(X_fit, y_fit)
         fit_seconds = time.perf_counter() - start
 
-        X_val, y_val = uc.build_model_frame(val_raw, stats)
+        X_val, y_val_raw = uc.build_model_frame(val_raw, stats)
+        y_val = binary_severity(y_val_raw)
         val_pred = model.predict(X_val)
         val_scores = score_values(model, X_val)
         validation_rows.append(
             metric_row(name, "validation", y_val, val_pred, val_scores, fit_seconds)
         )
         roc_rows.extend(roc_curve_rows(name, "validation", y_val, val_scores))
-        del X_val, y_val, val_pred, val_scores
+        del X_val, y_val, y_val_raw, val_pred, val_scores
         gc.collect()
 
-        X_test, y_test = uc.build_model_frame(test_raw, stats)
+        X_test, y_test_raw = uc.build_model_frame(test_raw, stats)
+        y_test = binary_severity(y_test_raw)
         test_pred = model.predict(X_test)
         test_scores = score_values(model, X_test)
         chronological_rows.append(
             metric_row(name, "chronological_test_from_fit", y_test, test_pred, test_scores, fit_seconds)
         )
         roc_rows.extend(roc_curve_rows(name, "chronological_test_from_fit", y_test, test_scores))
-        del X_test, y_test, model, test_pred, test_scores
+        del X_test, y_test, y_test_raw, model, test_pred, test_scores
         gc.collect()
 
     validation = pd.DataFrame(validation_rows).sort_values("macro_f1", ascending=False)
@@ -410,11 +403,13 @@ def main():
 
     # Follow the course workflow: refit only the selected model on all available
     # chronological-training sample rows, then test once on the future holdout.
-    X_val, y_val = uc.build_model_frame(val_raw, stats)
-    X_test, y_test = uc.build_model_frame(test_raw, stats)
+    X_val, y_val_raw = uc.build_model_frame(val_raw, stats)
+    X_test, y_test_raw = uc.build_model_frame(test_raw, stats)
+    y_val = binary_severity(y_val_raw)
+    y_test = binary_severity(y_test_raw)
     del val_raw, test_raw
     X_dev = pd.concat([X_fit, X_val], ignore_index=True)
-    y_dev = pd.concat([y_fit, y_val], ignore_index=True)
+    y_dev = np.concatenate([y_fit, y_val])
     gc.collect()
     best_model = build_models(X_dev, args.seed)[best_name]
     start = time.perf_counter()
@@ -434,12 +429,13 @@ def main():
     )
     pd.DataFrame(
         confusion_matrix(y_test, best_pred, labels=LABELS),
-        index=[f"true_{x}" for x in LABELS],
-        columns=[f"pred_{x}" for x in LABELS],
+        index=[f"true_{x}" for x in CLASS_NAMES],
+        columns=[f"pred_{x}" for x in CLASS_NAMES],
     ).to_csv(args.out_dir / "selected_model_confusion_matrix.csv")
     pd.DataFrame(
         classification_report(
-            y_test, best_pred, labels=LABELS, output_dict=True, zero_division=0
+            y_test, best_pred, labels=LABELS, target_names=CLASS_NAMES,
+            output_dict=True, zero_division=0
         )
     ).T.to_csv(args.out_dir / "selected_model_classification_report.csv")
 
@@ -455,6 +451,10 @@ def main():
         "full_parquet_run": not any((args.train_sample, args.validation_sample, args.test_sample)),
         "data_path": str(args.data_path),
         "selection_metric": "macro_f1",
+        "target_definition": {
+            "less_severe": "original Severity 1 or 2 -> binary label 0",
+            "more_severe": "original Severity 3 or 4 -> binary label 1",
+        },
         "selected_model": best_name,
         "selected_model_test_metrics": best_row,
         "leakage_control": "onset-only features from build_model_frame; post-event columns excluded",

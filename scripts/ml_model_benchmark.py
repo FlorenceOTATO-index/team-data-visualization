@@ -33,7 +33,7 @@ HIGHER_IS_BETTER = {
     "macro_f1": True,
     "weighted_f1": True,
     "roc_auc_macro_ovr": True,
-    "multiclass_log_loss": False,
+    "log_loss": False,
     "hard_label_rmse": False,
     "expected_severity_rmse": False,
 }
@@ -50,7 +50,7 @@ def scale_higher_is_better(series: pd.Series) -> pd.Series:
 def add_benchmark_score(frame: pd.DataFrame) -> pd.DataFrame:
     frame = frame.copy()
     # Selection emphasizes minority-class performance and ranking quality.
-    # Accuracy and RMSE are deliberately secondary because Severity is imbalanced.
+    # Accuracy and RMSE are secondary because the binary target can still be imbalanced.
     components = {
         "macro_f1": (0.30, True),
         "balanced_accuracy": (0.25, True),
@@ -122,7 +122,7 @@ def main():
         "weighted_f1",
         "hard_label_rmse",
         "expected_severity_rmse",
-        "multiclass_log_loss",
+        "log_loss",
         "roc_auc_macro_ovr",
         "seconds",
     ]
@@ -142,7 +142,7 @@ def main():
         ["model", "benchmark_rank", "benchmark_score", "accuracy",
          "balanced_accuracy", "macro_f1", "weighted_f1",
          "hard_label_rmse", "expected_severity_rmse",
-         "multiclass_log_loss", "roc_auc_macro_ovr", "seconds"]
+         "log_loss", "roc_auc_macro_ovr", "seconds"]
     ].copy()
     test_lookup = chronological.set_index("model")
     # Add every available test metric and an explicit validation-to-future gap.
@@ -180,9 +180,10 @@ def main():
             "industrial_model_benchmark.md",
         ],
         "interpretation": (
-            "Macro-F1 and balanced accuracy receive the greatest weight because "
-            "Severity is highly imbalanced. ROC-AUC measures ranking quality. "
-            "RMSE is secondary because Severity is ordinal."
+            "The target is binary: original Severity 1--2 is less severe and "
+            "Severity 3--4 is more severe. Macro-F1 and balanced accuracy "
+            "prioritize both groups. ROC-AUC measures ranking quality, while "
+            "RMSE is a secondary binary-label error metric."
         ),
     }
     (out / "industrial_model_decision.json").write_text(
@@ -212,10 +213,10 @@ def main():
         "## Selection interpretation",
         "",
         "- Macro-F1 and balanced accuracy prioritize minority-class performance.",
-        "- ROC-AUC evaluates one-vs-rest ranking quality across severity classes.",
-        "- Expected-severity RMSE uses the probability-weighted severity and respects the ordinal 1–4 scale.",
-        "- Hard-label RMSE measures the distance between predicted and actual severity labels.",
-        "- Accuracy is reported but receives low weight because of severe class imbalance.",
+        "- ROC-AUC evaluates ranking quality for the more-severe (Severity 3--4) class.",
+        "- Expected-label RMSE uses the probability-weighted binary label.",
+        "- Hard-label RMSE measures binary prediction error: less severe versus more severe.",
+        "- Accuracy is reported but receives low weight when the two groups are imbalanced.",
         "- The validation-to-chronological generalization gap is reported as a temporal-drift diagnostic.",
     ]
     (out / "industrial_model_benchmark.md").write_text("\n".join(lines) + "\n")
