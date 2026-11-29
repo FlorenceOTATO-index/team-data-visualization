@@ -1,0 +1,2 @@
+model,split,seconds,accuracy,balanced_accuracy,macro_f1,weighted_f1,roc_auc_macro_ovr
+Random Forest,chronological_test_refit,17.909987188999366,0.71744,0.373710716301963,0.2762061696470884,0.7735865143127771,0.6999083767022692
