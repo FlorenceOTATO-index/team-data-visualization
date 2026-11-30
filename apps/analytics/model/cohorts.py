@@ -16,7 +16,6 @@ class Cohort:
     model: str
     frame: pd.DataFrame
     source: str
-    shap: pd.DataFrame | None = None
 
     @property
     def features(self):
@@ -44,8 +43,7 @@ def load(root: Path, explanation):
     if explanation.ready:
         frame = explanation.features.join(explanation.values[TARGETS], validate="one_to_one")
         cohorts[ex.SHAP_MODEL] = Cohort(ex.SHAP_MODEL, frame,
-            "Random sample of 3,000 future-period test accidents · saved RF refit predictions",
-            explanation.values[explanation.feature_names])
+            "Random sample of 3,000 future-period test accidents · saved RF refit predictions")
     registry = root / "data/model_cohorts/registry.json"
     if not registry.exists():
         return cohorts, errors
@@ -114,7 +112,12 @@ def wilson(successes, total):
 def summary(frame):
     c = counts(frame)
     positive, alerts = c["tp"]+c["fn"], c["tp"]+c["fp"]
+    recall = c["tp"]/positive if positive else np.nan
+    specificity = c["tn"]/(c["tn"]+c["fp"]) if c["tn"]+c["fp"] else np.nan
+    f1_denominator = 2*c["tp"]+c["fp"]+c["fn"]
     return {**c, "severe": positive, "alerts": alerts,
+            "balanced_accuracy": (recall+specificity)/2,
+            "severe_f1": 2*c["tp"]/f1_denominator if f1_denominator else np.nan,
             "recall": c["tp"]/positive if positive else np.nan,
             "precision": c["tp"]/alerts if alerts else np.nan,
             "alarms_per_10000": c["fp"]/c["n"]*10000 if c["n"] else np.nan,
@@ -126,3 +129,20 @@ def summary(frame):
 
 def grouped(frame):
     return pd.DataFrame([{**summary(g), "group": name} for name, g in frame.groupby("_group", sort=False, observed=True)])
+
+
+def reliability(frame, bins=10):
+    """Descriptive score bins and observed severe shares. No calibrator is fitted."""
+    if frame.empty:
+        return pd.DataFrame(columns=["score", "observed", "n", "severe", "low", "high"])
+    if frame.p_more_severe.nunique() == 1:
+        keys = pd.Series(0, index=frame.index)
+    else:
+        keys = pd.qcut(frame.p_more_severe, min(bins, max(2, len(frame)//30)), labels=False, duplicates="drop")
+    result = []
+    for _, group in frame.groupby(keys, observed=True):
+        n, positive = len(group), int(group.y_true.sum())
+        low, high = wilson(positive, n)
+        result.append({"score": group.p_more_severe.mean(), "observed": positive/n, "n": n,
+                       "severe": positive, "low": low, "high": high})
+    return pd.DataFrame(result).sort_values("score").reset_index(drop=True)

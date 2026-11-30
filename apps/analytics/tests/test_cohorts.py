@@ -64,7 +64,7 @@ class CohortDiagnostics(unittest.TestCase):
                 self.assertEqual(len(groups), 3000)
                 self.assertFalse(groups.isna().any())
 
-    def test_another_model_uses_its_own_predictions_without_rf_shap(self):
+    def test_another_model_uses_its_own_predictions(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             folder = root/"data/model_cohorts"
@@ -78,13 +78,25 @@ class CohortDiagnostics(unittest.TestCase):
             models, errors = co.load(root, self.explanation)
             self.assertFalse(errors)
             other = models["Other model"]
-            self.assertIsNone(other.shap)
+            pd.testing.assert_frame_equal(other.frame, co.validate_frame(frame))
             self.assertEqual(co.counts(other.frame), {"n": 2, "tp": 0, "fn": 1, "fp": 1, "tn": 0})
             registry["models"][0]["file"] = "../outside.parquet"
             (folder/"registry.json").write_text(json.dumps(registry))
             models, errors = co.load(root, self.explanation)
             self.assertNotIn("Other model", models)
             self.assertTrue(errors)
+
+    def test_reliability_bins_and_added_performance_metrics_reconcile(self):
+        frame = self.models[ex.SHAP_MODEL].frame
+        bins = co.reliability(frame)
+        self.assertEqual(int(bins.n.sum()), len(frame))
+        self.assertEqual(int(bins.severe.sum()), int(frame.y_true.sum()))
+        self.assertAlmostEqual(float((bins.score*bins.n).sum()/bins.n.sum()), frame.p_more_severe.mean())
+        self.assertAlmostEqual(float((bins.observed*bins.n).sum()/bins.n.sum()), frame.y_true.mean())
+        values = co.summary(frame)
+        self.assertAlmostEqual(values["balanced_accuracy"], (values["recall"]+values["tn"]/(values["tn"]+values["fp"]))/2)
+        self.assertAlmostEqual(values["severe_f1"], 2*values["tp"]/(2*values["tp"]+values["fp"]+values["fn"]))
+        self.assertEqual(len(co.reliability(frame.assign(p_more_severe=.4))), 1)
 
     def test_bad_or_misaligned_model_rows_are_rejected(self):
         frame = pd.DataFrame({"row_id": ["a", "b"], "y_true": [0, 1], "y_pred": [1, 0],
@@ -107,7 +119,7 @@ class FeatureImpactNavigation(unittest.TestCase):
         spec = json.loads(at.get("plotly_chart")[0].proto.spec)
         self.assertEqual(spec["layout"]["yaxis"]["categoryarray"], ["Local road"])
         self.assertTrue(any("1,336" in element.value for element in at.markdown))
-        for question in ("Alert workload", "Score drivers"):
+        for question in ("Alert workload", "Score reliability"):
             at.button_group(key="impact_question").set_value(question).run()
             self.assertFalse(at.exception)
             self.assertEqual(len(at.get("plotly_chart")), 2)

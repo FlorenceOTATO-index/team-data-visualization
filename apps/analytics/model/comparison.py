@@ -1,6 +1,6 @@
 """Model comparisons that change their plotted data when models are checked or unchecked."""
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
+import html
 
 from . import figures as fg
 
@@ -10,8 +10,8 @@ COLORS = {"Random Forest": "#63d8cb", "XGBoost": "#85b9f4", "HistGradientBoostin
 METRICS = (("macro_f1", "Macro-F1", "#63d8cb"),
            ("balanced_accuracy", "Balanced accuracy", "#85b9f4"),
            ("roc_auc_more_severe_3_4", "ROC-AUC", "#f3bf6a"))
-ERRORS = (("recall", "Severe-case recall", "tp", "#63d8cb"),
-          ("alarms_per_10000", "False alarms", "fp", "#f3bf6a"))
+ERRORS = (("recall", "Severe recall"), ("precision", "Alert precision"),
+          ("alarms_per_10000", "False alarms / 10k"))
 
 
 def _groups(fig, models, height):
@@ -38,35 +38,28 @@ def performance(data):
     return fig
 
 
-def errors(data):
-    """Aligned dots separate severe-case detection from whole-cohort false-alarm workload."""
-    fig = make_subplots(rows=1, cols=2, shared_yaxes=True, horizontal_spacing=.13,
-                        subplot_titles=["Severe cases found<br>higher is better", "False alarms<br>lower is better"])
-    severe = (data.tp + data.fn).to_numpy()
-    fig.add_trace(go.Scatter(x=data.recall, y=data.model, mode="markers+text", name="Severe-case recall",
-        marker=dict(size=12, color=fg.ACCENT), text=[f"{v:.1%}" for v in data.recall],
-        textposition="middle right", textfont=dict(size=16), cliponaxis=False,
-        customdata=list(zip(data.tp, severe, data.fn)),
-        hovertemplate="<b>%{y}</b><br>Found %{customdata[0]:,} / %{customdata[1]:,} recorded severe accidents"
-                      "<br>Recall %{x:.1%}<br>Missed %{customdata[2]:,}<extra></extra>"), row=1, col=1)
-    fig.add_trace(go.Scatter(x=data.alarms_per_10000, y=data.model, mode="markers+text", name="False alarms",
-        marker=dict(size=12, color="#f3bf6a"), text=[f"{v:,.0f}" for v in data.alarms_per_10000],
-        textposition="middle right", textfont=dict(size=16), cliponaxis=False,
-        customdata=data[["fp", "n", "precision"]].to_numpy(),
-        hovertemplate="<b>%{y}</b><br>%{x:,.1f} false alarms / 10,000 evaluated reports"
-                      "<br>%{customdata[0]:,.0f} false alarms out of %{customdata[1]:,.0f} reports"
-                      "<br>Precision of flags %{customdata[2]:.1%}<extra></extra>"), row=1, col=2)
-    fg._style(fig, "", "", max(330, 135+50*len(data)))
-    fig.update_layout(margin=dict(l=8, r=45, t=50, b=60))
-    fig.update_yaxes(type="category", categoryorder="array", categoryarray=list(data.model), autorange="reversed",
-                     tickfont=dict(size=16, color=fg.INK))
-    fig.update_xaxes(showgrid=True, gridcolor=fg.GRID)
-    fig.update_xaxes(title="Of recorded<br>severe accidents", range=[0, 1.2], tickvals=[0, .5, 1], tickformat=".0%", row=1, col=1)
-    high = float(data.alarms_per_10000.max())
-    fig.update_xaxes(title="Per 10,000<br>evaluated reports", range=[0, max(1, high*1.35)], tickformat=",.0f", nticks=3, row=1, col=2)
-    for a in fig.layout.annotations:
-        a.font=dict(size=15, color=fg.INK)
-    return fig
+def decision_board(data):
+    """Directly labelled outcome proportions and workload, without decorative axes."""
+    rows = []
+    for r in data.itertuples():
+        def rate(value, title, remainder):
+            label = f"{value:.1%}"
+            return (f"<div class='decision-value'>{label}</div>"
+                    f"<div class='decision-track' role='img' aria-label='{html.escape(title, quote=True)}' "
+                    f"title='{html.escape(title, quote=True)}' style='--remainder:{remainder}'>"
+                    f"<span style='width:{value*100:.4f}%'></span></div>")
+        found = rate(r.recall, f"{int(r.tp):,} found; {int(r.fn):,} missed out of {int(r.tp+r.fn):,} severe cases", "#fb929e")
+        correct = rate(r.precision, f"{int(r.tp):,} true severe; {int(r.fp):,} false alarms out of {int(r.tp+r.fp):,} alerts", "#f3bf6a")
+        shown = html.escape(r.model).replace("HistGradientBoosting", "HistGradient<br>Boosting")
+        rows.append(f"<tr><th scope='row' title='{html.escape(r.model, quote=True)}'>{shown}</th><td>{found}</td><td>{correct}</td>"
+                    f"<td><div class='decision-value'>{r.alarms_per_10000:,.0f}</div>"
+                    f"<div class='decision-note'>{int(r.fp):,} total</div></td></tr>")
+    return ("<div class='decision-scroll'><table class='decision-board' aria-label='Model detection and alert outcomes'>"
+            "<thead><tr><th>Model</th><th>Severe found<span>of actual severe</span></th>"
+            "<th>Correct alerts<span>of all model alerts</span></th><th>False alarms<span>per 10,000 reports</span></th></tr></thead>"
+            "<tbody>" + "".join(rows) + "</tbody></table></div>"
+            "<div class='decision-legend'><span class='legend-correct'></span>Correct "
+            "<span class='legend-missed'></span>Missed severe <span class='legend-alarm'></span>False alarm</div>")
 
 
 def _curve_style(row):

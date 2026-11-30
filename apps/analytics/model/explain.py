@@ -1,17 +1,9 @@
-"""Feature importance and SHAP for the Random Forest tab, read from the run bundle (``data/ml_binary/``).
+"""Load the saved RF prediction cohort and archived explanation evidence.
 
-Two sources, two models, named apart on the page:
-- ``rf_feature_importance/``: impurity importance of a GPU Random Forest (cuML) trained on a stratified 10% sample of
-  each chronological split (``scripts/rf_feature_importance.py`` @ 2abd74f). It is not the baseline Random Forest.
-- ``shap/selected_refit/``: SHAP values (``shap.TreeExplainer``, tree-path-dependent) of the pipeline's selected model
-  refit on fit + validation, the "Random Forest (refit)" entry of the Baseline tab, for 3,000 accidents drawn at random
-  from the chronological test, plus 20 single-accident explanations (10 per actual class) from that cohort. The values
-  are on the probability scale: each one is the change in P(more severe) a feature brings to that accident, and the
-  base value plus all of them is the model's P(more severe).
-
-Every number shown comes from these files. The loader recomputes the SHAP summary and the single-accident rows from
-the cohort and checks the files against each other and against the baseline run (``load_explain``). Their SHA-256 is
-in the bundle's RUN.json and is checked with the bundle.
+The dashboard uses recorded labels, saved model scores and observed features from the 3,000-row
+random future-period test cohort. Archived SHAP and sampled-cuML importance files are still
+cross-checked for reproducibility and technical-report evidence; they are not displayed as
+feature-attribution charts in the app.
 """
 from __future__ import annotations
 
@@ -45,19 +37,15 @@ TOL = 1e-9  # the same number copied between two files
 ADDITIVITY_TOL = 1e-6  # base value + SHAP values vs P(more severe)
 VALUE_TOL = 1e-4  # a feature value written as text in the local file vs the cohort's float32
 SAMPLE_SLACK = 2  # a stratified 10% sample rounds once per class
-TOP_FEATURES = 12  # bars in the importance chart (the chosen feature is added when it ranks lower)
-MAX_GROUPS = 12  # groups in a category chart: the most common ones
-MAX_STEPS = 8  # features named in a waterfall; the rest are summed into one bar
-NUMERIC_BINS = 10  # equal-count bins for the average line of a numeric feature with many values
 SCORE_COLS = ("y_true", "y_pred", "p_more_severe")
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")  # Start_DayOfWeek is pandas dt.dayofweek (Monday = 0)
 OUTCOMES = ("caught", "missed", "false_alarm", "correct")  # display order of the single-accident explanations
 OUTCOME_NAMES = {"caught": "Caught", "missed": "Missed", "false_alarm": "False alarm", "correct": "Correct, less severe"}
 LABELS = {
-    "Road_Type": "Road type", "Start_Lat": "Latitude", "Start_Lng": "Longitude", "Pressure(in)": "Pressure (in)",
+    "Road_Type": "Road type", "Start_Lat": "Latitude (°)", "Start_Lng": "Longitude (°)", "Pressure(in)": "Pressure (in)",
     "Wind_Speed(mph)": "Wind speed (mph)", "State": "State", "Region": "Region", "Crossing": "Crossing",
     "Traffic_Signal": "Traffic signal", "Temperature(F)": "Temperature (°F)", "Timezone": "Time zone",
-    "Weather_Group": "Weather", "Start_Hour": "Hour of day", "Wind_Direction": "Wind direction",
+    "Weather_Group": "Weather", "Start_Hour": "Hour of day (24h)", "Wind_Direction": "Wind direction",
     "Start_DayOfWeek": "Day of week", "Is_Weekend": "Weekend", "Humidity(%)": "Humidity (%)", "Stop": "Stop sign",
     "Junction": "Junction", "Station": "Station", "Sunrise_Sunset": "Day or night", "Is_Rush_Hour": "Rush hour",
     "Visibility(mi)": "Visibility (mi)", "Precipitation(in)": "Precipitation (in)", "Amenity": "Amenity",
@@ -302,28 +290,6 @@ def _same_value(text, cohort) -> bool:
 # ----------------------------------------------------------------------------
 # Rows for the charts and their headings
 # ----------------------------------------------------------------------------
-def importance_rows(e: Explain, chosen: str | None = None, top: int = TOP_FEATURES) -> pd.DataFrame:
-    """The ``top`` features by mean |SHAP| (plus ``chosen`` when it ranks lower), with both measures and both ranks."""
-    g = e.shap.set_index("feature")
-    i = e.importance.set_index("feature")
-    keep = e.feature_names[:top]
-    if chosen in g.index and chosen not in keep:
-        keep.append(chosen)
-    return pd.DataFrame({
-        "feature": keep, "label": [label(f) for f in keep],
-        "shap": [float(g.loc[f, "mean_abs_shap"]) for f in keep], "shap_rank": [int(g.loc[f, "rank"]) for f in keep],
-        "impurity": [float(i.loc[f, "importance"]) for f in keep], "impurity_rank": [int(i.loc[f, "rank"]) for f in keep],
-    })
-
-
-def importance_takeaway(e: Explain) -> str:
-    s = e.shap.sort_values("rank")["feature"].iloc[0]
-    i = e.importance.sort_values("rank")["feature"].iloc[0]
-    if s == i:
-        return f"{label(s)} matters most by both measures"
-    return f"{label(s)} has the largest SHAP impact; {label(i)} the largest impurity importance"
-
-
 def kind(e: Explain, feature: str) -> str:
     """'category' (named groups, ordered by their average SHAP), 'flag' (0/1 shown as Yes/No), 'day' (Mon..Sun) or
     'numeric'."""
@@ -335,83 +301,6 @@ def kind(e: Explain, feature: str) -> str:
     if set(pd.unique(col.dropna().astype(float))) <= {0.0, 1.0}:
         return "flag"
     return "numeric"
-
-
-@dataclass
-class Dependence:
-    feature: str
-    kind: str
-    groups: pd.DataFrame | None = None  # group, mean, count (category, flag, day)
-    points: pd.DataFrame | None = None  # row_id, x, shap (numeric)
-    bins: pd.DataFrame | None = None  # x, shap, count: the average line (numeric)
-    shown: int = 0  # groups drawn
-    total: int = 0  # groups in the cohort
-
-    @property
-    def label(self) -> str:
-        return label(self.feature)
-
-
-def dependence(e: Explain, feature: str) -> Dependence:
-    """How one feature's value relates to its SHAP value over the cohort."""
-    k = kind(e, feature)
-    x, s = e.features[feature], e.values[feature].astype(float)
-    if k == "numeric":
-        x = x.astype(float)
-        pts = pd.DataFrame({"row_id": e.values.index, "x": x.to_numpy(), "shap": s.to_numpy()}).dropna()
-        if pts["x"].nunique() <= 24:
-            key = pts["x"]
-        else:
-            key = pd.qcut(pts["x"], NUMERIC_BINS, duplicates="drop")
-        bins = pts.groupby(key, observed=True).agg(x=("x", "mean"), shap=("shap", "mean"), count=("shap", "size"))
-        return Dependence(feature, k, points=pts, bins=bins.reset_index(drop=True))
-    if k == "flag":
-        g = np.where(x.astype(float) == 1, "Yes", "No")
-        order = ["Yes", "No"]
-    elif k == "day":
-        g = [DAYS[int(v)] for v in x]
-        order = list(DAYS)
-    else:
-        g = x.astype(object).where(x.notna(), "Missing").astype(str).to_numpy()
-        order = None
-    d = pd.DataFrame({"group": g, "shap": s.to_numpy()}).groupby("group").agg(mean=("shap", "mean"), count=("shap", "size"))
-    total = len(d)
-    if order is not None:
-        d = d.reindex([o for o in order if o in d.index])
-    else:
-        d = d.sort_values(["count", "mean"], ascending=[False, False]).head(MAX_GROUPS).sort_values("mean", ascending=False)
-    return Dependence(feature, k, groups=d.reset_index(), shown=len(d), total=total)
-
-
-def signed(x: float, digits: int = 3) -> str:
-    """+0.154 / −0.119, with a true minus sign for headings."""
-    return f"{x:+.{digits}f}".replace("-", "\u2212")
-
-
-def _moves(x: float) -> str:
-    return "raises" if x > 0 else ("lowers" if x < 0 else "does not move")
-
-
-def dependence_takeaway(d: Dependence) -> str:
-    lab = d.label
-    if d.kind == "numeric":
-        b = d.bins
-        lo, hi = float(b["shap"].iloc[0]), float(b["shap"].iloc[-1])
-        return f"{lab}: {signed(lo)} on average at its lowest values, {signed(hi)} at its highest"
-    g = d.groups.set_index("group")["mean"]
-    if len(g) == 1:
-        return f"{lab}: every cohort accident is {g.index[0]} (average SHAP {signed(float(g.iloc[0]))})"
-    if d.kind == "flag":
-        yes, no = float(g["Yes"]), float(g["No"])
-        return (f"{lab} = Yes {_moves(yes)} P(more severe) by {abs(yes):.3f} on average; "
-                f"No {_moves(no)} it by {abs(no):.3f}")
-    top, bot = g.idxmax(), g.idxmin()
-    hi, lo = float(g[top]), float(g[bot])
-    if hi > 0 > lo:
-        return f"{top} raises P(more severe) by {hi:.3f} on average; {bot} lowers it by {-lo:.3f}"
-    if lo >= 0:
-        return f"Every {lab.lower()} group raises P(more severe) on average; {top} most ({signed(hi)})"
-    return f"Every {lab.lower()} group lowers P(more severe) on average; {bot} most ({signed(lo)})"
 
 
 def outcome(y_true: int, y_pred: int) -> str:
@@ -450,20 +339,3 @@ def show_value(e: Explain, feature: str, value) -> str:
     if k == "numeric":
         return f"{float(value):.6g}"
     return str(value)
-
-
-def waterfall(e: Explain, row_id: str, top: int = MAX_STEPS) -> pd.DataFrame:
-    """One accident's path from the base value to its P(more severe): the ``top`` largest contributions, then the
-    others summed. Columns: feature (None for the sum), label, contribution, start, end."""
-    rows = e.local[e.local["row_id"] == row_id].copy()
-    rows["size"] = rows["contribution"].abs()
-    rows = rows.sort_values(["size", "feature"], ascending=[False, True])
-    head, rest = rows.head(top), rows.iloc[top:]
-    steps = [{"feature": r.feature, "label": f"{label(r.feature)} = {show_value(e, r.feature, r.value)}",
-              "contribution": float(r.contribution)} for r in head.itertuples()]
-    if len(rest):
-        steps.append({"feature": None, "label": f"{len(rest)} other features", "contribution": float(rest["contribution"].sum())})
-    d = pd.DataFrame(steps)
-    d["end"] = e.base_value + d["contribution"].cumsum()
-    d["start"] = d["end"] - d["contribution"]
-    return d

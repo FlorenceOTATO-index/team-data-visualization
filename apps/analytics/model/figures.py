@@ -1,11 +1,10 @@
-"""Shared Plotly styling, readable confusion matrices, tuning and SHAP figures."""
+"""Shared Plotly styling, confusion matrices and tuning figures."""
 from __future__ import annotations
 
 
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 
 from .chart_data import LINEAR
 
@@ -18,7 +17,6 @@ AXIS = "#6d829c"  # zero baseline
 REF = "#7d91ac"  # chance diagonal
 ACCENT = "#63d8cb"  # chosen model
 OTHER = "#60718a"  # other models
-OTHER_LINE = "#7c91ac"  # other models' ROC curves (thin lines need a little more ink)
 FONT = '"Source Sans", "Source Sans Pro", -apple-system, "Segoe UI", Helvetica, Arial, sans-serif'
 # Sequential luminance: dark (low) to light (high).
 SEQUENTIAL = [[0.0, "#172940"], [0.25, "#254d68"], [0.5, "#2d7e93"], [0.75, "#52b9bb"], [1.0, "#88e5d4"]]
@@ -27,12 +25,12 @@ CONFIG = {"displayModeBar": False, "responsive": True}
 
 
 def mark_style(family: str, refit: bool) -> dict:
-    """Line dash, marker symbol and bar hatching for an entry (see the module docstring)."""
+    """Stable line and marker styles for candidate families and the refit."""
     if refit:
-        return {"dash": "dot", "symbol": "circle-open", "pattern": "/"}
+        return {"dash": "dot", "symbol": "circle-open"}
     if family == LINEAR:
-        return {"dash": "dash", "symbol": "diamond", "pattern": ""}
-    return {"dash": "solid", "symbol": "circle", "pattern": ""}
+        return {"dash": "dash", "symbol": "diamond"}
+    return {"dash": "solid", "symbol": "circle"}
 
 
 def fmt(value: float, digits: int = 3) -> str:
@@ -137,133 +135,6 @@ def fig_tuning(d: pd.DataFrame, title: str, subtitle: str, names: dict, height: 
     return fig
 
 
-# ----------------------------------------------------------------------------
-# Explainability (Random Forest tab): feature importance and SHAP
-# ----------------------------------------------------------------------------
-# SHAP sign, a diverging pair at different lightness so it survives grayscale: red pushes P(more severe) up, blue
-# down. The bar direction from zero says the same thing, so colour is never the only cue.
-UP = "#fb929e"  # positive contribution
-DOWN = "#79b7ff"  # negative contribution
-
-
-def sign_colours(values) -> list[str]:
-    return [UP if v > 0 else (DOWN if v < 0 else OTHER) for v in values]
-
-
-def _signed(x: float, digits: int = 3) -> str:
-    return f"{x:+.{digits}f}".replace("-", "−")
-
-
-def fig_importance(d: pd.DataFrame, chosen: str | None, shap_title: str, impurity_title: str,
-                   height: int = 400) -> go.Figure:
-    """Mean |SHAP| next to impurity importance: two bar panels on one feature axis (rows of
-    ``explain.importance_rows``, largest mean |SHAP| first), bars from zero, values at the bar ends. The chosen feature
-    is blue and bold, the others grey. Each panel is one trace in row order, so a click reads the feature from the
-    point index."""
-    labels = list(d["label"])
-    panels = [("shap", shap_title, 1.0, "{:.3f}", "Mean |SHAP|"), ("impurity", impurity_title, 100.0, "{:.1f}%", "Impurity importance")]
-    fig = make_subplots(rows=1, cols=2, shared_yaxes=True, horizontal_spacing=0.07,
-                        subplot_titles=[f"<b>{t}</b>" for _, t, *_ in panels])
-    colours = [ACCENT if f == chosen else OTHER for f in d["feature"]]
-    for k, (col, _, scale, form, name) in enumerate(panels, start=1):
-        vals = [float(v) * scale for v in d[col]]
-        shown = [form.format(v) for v in vals]
-        fig.add_trace(go.Bar(
-            x=vals, y=labels, orientation="h", width=0.6, name=name,
-            marker=dict(color=colours, line=dict(width=0), cornerradius=3),
-            text=[f"<b>{t}</b>" if f == chosen else f"<span style='color:{INK2}'>{t}</span>"
-                  for f, t in zip(d["feature"], shown)],
-            textposition="outside", cliponaxis=False, textfont=dict(color=INK, size=16),
-            selected=dict(marker=dict(opacity=1)), unselected=dict(marker=dict(opacity=1)),
-            customdata=np.c_[d["feature"], [f"{float(v):.6f}" for v in d[col]], d[f"{col}_rank"]],
-            hovertemplate=f"<b>%{{y}}</b> (%{{customdata[0]}})<br>{name}: %{{customdata[1]}} · rank %{{customdata[2]}}"
-                          "<extra></extra>"), row=1, col=k)
-        hi = max(vals) * 1.22 if vals and max(vals) > 0 else 1.0
-        fig.update_xaxes(range=[0, hi], showgrid=True, gridcolor=GRID, nticks=4, ticksuffix="%" if scale == 100 else "",
-                         fixedrange=False, minallowed=0, maxallowed=hi, row=1, col=k)
-        fig.add_shape(type="line", x0=0, x1=0, y0=0, y1=1, xref=f"x{k if k > 1 else ''}", yref="paper",
-                      line=dict(color=AXIS, width=1))
-    _style(fig, "", "", height)
-    fig.update_layout(margin=dict(l=4, r=40, t=30, b=8), bargap=0.3)
-    names = [f"<b>{lab}</b>" if f == chosen else f"<span style='color:{INK2}'>{lab}</span>"
-             for f, lab in zip(d["feature"], labels)]
-    fig.update_yaxes(type="category", categoryorder="array", categoryarray=labels, autorange="reversed",
-                     tickvals=labels, ticktext=names, tickfont=dict(color=INK, size=16), ticksuffix="  ", row=1, col=1)
-    for k, a in enumerate(fig.layout.annotations[:2], start=1):
-        a.update(x=fig.layout[f"xaxis{k if k > 1 else ''}"].domain[0], xanchor="left", font=dict(color=INK, size=16))
-    return fig
-
-
-SHAP_AXIS = "SHAP value (change in P(more severe))"
-
-
-def fig_shap_groups(g: pd.DataFrame, height: int = 400) -> go.Figure:
-    """Average SHAP value per group of a feature (rows group, mean, count, in display order), bars from zero, red when
-    the group pushes P(more severe) up and blue when down; the group size follows its name."""
-    groups, means, counts = list(g["group"]), [float(v) for v in g["mean"]], [int(n) for n in g["count"]]
-    fig = go.Figure(go.Bar(
-        x=means, y=groups, orientation="h", width=0.6, marker=dict(color=sign_colours(means), line=dict(width=0), cornerradius=3),
-        text=[_signed(m) for m in means], textposition="outside", cliponaxis=False, textfont=dict(color=INK, size=16),
-        customdata=np.c_[[f"{m:+.6f}" for m in means], counts],
-        hovertemplate="<b>%{y}</b><br>Average SHAP: %{customdata[0]}<br>%{customdata[1]:,} cohort accidents<extra></extra>"))
-    _style(fig, "", "", height)
-    lo, hi = min(0.0, *means), max(0.0, *means)
-    pad = 0.45 * ((hi - lo) or 0.01)  # room for the value beside each bar end, also on a phone
-    fig.update_xaxes(range=[lo - (pad if lo < 0 else 0.02 * pad), hi + (pad if hi > 0 else 0.02 * pad)], showgrid=True,
-                     gridcolor=GRID, nticks=5, tickformat="+.2f", title="Average SHAP value<br>(change in P(more severe))")
-    fig.update_yaxes(type="category", categoryorder="array", categoryarray=groups, autorange="reversed", tickvals=groups,
-                     ticktext=[f"{x}  <span style='color:{MUTED}'>{n:,}</span>" for x, n in zip(groups, counts)],
-                     tickfont=dict(color=INK, size=16), ticksuffix="  ")
-    fig.update_layout(bargap=0.3, margin=dict(l=4, r=24, t=8, b=8))
-    _zero_line(fig)
-    return fig
-
-
-def fig_shap_numeric(points: pd.DataFrame, bins: pd.DataFrame, x_title: str, height: int = 400) -> go.Figure:
-    """SHAP value against the feature value, one dot per cohort accident (red above zero, blue below), with the
-    average of equal-count bins as a dark line."""
-    fig = go.Figure()
-    fig.add_trace(go.Scatter(
-        x=points["x"], y=points["shap"], mode="markers", name="Accident",
-        marker=dict(size=5, color=sign_colours(points["shap"]), opacity=0.55, line=dict(width=0)),
-        customdata=points["row_id"],
-        hovertemplate=f"%{{customdata}}<br>{x_title}: %{{x:.4g}}<br>SHAP: %{{y:+.4f}}<extra></extra>"))
-    fig.add_trace(go.Scatter(
-        x=bins["x"], y=bins["shap"], mode="lines+markers", name="Average", line=dict(color=INK, width=2),
-        marker=dict(size=6, color=INK), customdata=bins["count"],
-        hovertemplate=f"Average of %{{customdata:,}} accidents<br>{x_title}: %{{x:.4g}}<br>SHAP: %{{y:+.4f}}<extra></extra>"))
-    _style(fig, "", "", height)
-    first = bins.iloc[0]  # labelled at its start, below the line: the dense end of the cloud stays clear
-    fig.add_annotation(x=float(first["x"]), y=float(first["shap"]), text="Average", showarrow=False, xanchor="left",
-                       yanchor="top", xshift=2, yshift=-8, font=dict(color=INK, size=16),
-                       bgcolor="rgba(17,31,53,0.92)")
-    fig.add_hline(y=0, line=dict(color=AXIS, width=1))
-    fig.update_xaxes(title=x_title)
-    fig.update_yaxes(title=SHAP_AXIS, showgrid=True, gridcolor=GRID, nticks=6, tickformat="+.2f")
-    fig.update_layout(margin=dict(l=4, r=16, t=8, b=8))
-    return fig
-
-
-def fig_contributions(steps: pd.DataFrame, height: int = 500) -> go.Figure:
-    """Independent signed SHAP effects on a full, zero-centred percentage-point scale.
-
-    Unlike cumulative waterfall steps, these bars can be sorted without changing their meaning.
-    The caller separately shows baseline + sum of effects = model score.
-    """
-    values = steps["contribution"].astype(float)*100
-    labels = [str(label).replace(" = ", "<br>") for label in steps["label"]]
-    fig = go.Figure(go.Bar(
-        x=values, y=labels, orientation="h", width=.65,
-        marker=dict(color=sign_colours(values), cornerradius=2),
-        text=[f"{_signed(v, 1)} pp" for v in values], textposition="outside", cliponaxis=False,
-        textfont=dict(size=17, color=INK), customdata=list(steps["label"]),
-        hovertemplate="<b>%{customdata}</b><br>Contribution: %{x:+.2f} percentage points<extra></extra>"))
-    _style(fig, "", "", height)
-    fig.update_xaxes(range=[-100, 100], tickvals=[-100, 0, 100], ticktext=["−100", "0", "+100"],
-                     title="Score change<br>(percentage points)<br>zero = no effect",
-                     showgrid=True, gridcolor=GRID)
-    fig.update_yaxes(type="category", categoryorder="array", categoryarray=labels,
-                     autorange="reversed", tickfont=dict(size=16, color=INK))
-    fig.update_layout(margin=dict(l=4, r=18, t=8, b=8))
-    _zero_line(fig)
-    return fig
+# Stable semantic colours shared by error and score diagnostics.
+UP = "#fb929e"
+DOWN = "#79b7ff"

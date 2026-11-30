@@ -6,7 +6,7 @@ import streamlit as st
 from . import cohorts as co, explain as ex, figures as fg
 from .controls import kpis, ordered, sort_buttons
 
-QUESTIONS = ("Detection gaps", "Alert workload", "Score drivers")
+QUESTIONS = ("Detection gaps", "Alert workload", "Score reliability")
 
 
 def _base(fig, groups, height=440):
@@ -40,25 +40,26 @@ def count_plot(data, fields, stacked=False):
     for column, label, color in fields:
         fig.add_trace(go.Bar(x=data[column], y=data.group, orientation="h", name=label,
             marker=dict(color=color, cornerradius=2),
-            text=[f"{int(v):,}" if v else "" for v in data[column]], textposition="inside" if stacked else "outside",
+            text=[f"{int(v):,}" if v or not stacked else "" for v in data[column]], textposition="inside" if stacked else "outside",
             textfont=dict(size=16, color="#091321" if stacked else fg.INK), cliponaxis=False,
             customdata=data[["n", "severe", "alerts"]].to_numpy(),
             hovertemplate="<b>%{y}</b><br>"+label+": %{x:,}<br>%{customdata[0]:,} records"
                           "<br>%{customdata[1]:,} recorded severe; %{customdata[2]:,} flags<extra></extra>"))
-    _base(fig, data.group, max(320, 100+40*len(data)))
+    height = max(360, 120+55*len(data)) if len(fields) > 1 else max(320, 100+40*len(data))
+    _base(fig, data.group, height)
     high = float(data[[f[0] for f in fields]].sum(axis=1).max())
     fig.update_xaxes(range=[0, max(1, high*1.2)], title="Flagged accident<br>reports" if stacked else "Missed severe<br>accidents (count)", tickformat=",.0f", nticks=4)
     fig.update_layout(barmode="stack" if stacked else "group", bargap=.35, showlegend=stacked,
                       margin=dict(t=55 if stacked else 25),
-                      uniformtext=dict(minsize=15, mode="hide"),
+                      uniformtext=dict(minsize=15, mode="hide" if stacked else "show"),
                       legend=dict(orientation="h", traceorder="normal", x=0, xref="container", y=1, yref="container", yanchor="top", font_size=14))
     return fig
 
 
 def scores_plot(data):
-    fields = (("mean_score", "Mean model score", "#85b9f4"),
-              ("flagged_share", "Flagged share", "#f3bf6a"),
-              ("recorded_share", "Recorded severe", fg.ACCENT))
+    fields = (("mean_score", "Mean score (%)", "#85b9f4"),
+              ("flagged_share", "Flagged (%)", "#f3bf6a"),
+              ("recorded_share", "Actual severe (%)", fg.ACCENT))
     fig = go.Figure()
     for column, name, color in fields:
         fig.add_trace(go.Bar(x=data[column], y=data.group, orientation="h", name=name, marker_color=color,
@@ -67,22 +68,27 @@ def scores_plot(data):
     _base(fig, data.group, max(420, 125+70*len(data)))
     fig.update_layout(barmode="group", bargap=.25, showlegend=True, margin=dict(t=65),
                       legend=dict(orientation="h", x=0, xref="container", y=1, yref="container", yanchor="top", font_size=14))
-    fig.update_xaxes(range=[0, 1.16], tickvals=[0, .5, 1], tickformat=".0%", tickangle=0, title="Within each group")
+    fig.update_xaxes(range=[0, 1.16], tickvals=[0, .5, 1], tickformat=".0%", tickangle=0, title="Group mean / share (%)")
     return fig
 
 
-def effects_plot(frame, shap, feature, groups):
-    fig = go.Figure()
-    for group in groups:
-        ids = frame.index[frame._group == group]
-        values = shap.loc[ids, feature]*100
-        fig.add_trace(go.Box(x=values, y=[group]*len(values), orientation="h", name=group, boxpoints="outliers",
-            boxmean=True, marker=dict(size=3, color=fg.INK2), line=dict(color="#85b9f4", width=1.5),
-            fillcolor="rgba(133,185,244,.18)", hovertemplate="%{y}<br>Feature effect %{x:+.2f} pp<extra></extra>"))
-    _base(fig, groups, max(420, 125+55*len(groups)))
-    fig.add_vline(x=0, line=dict(color=fg.AXIS, width=1.5))
-    fig.update_xaxes(range=[-100, 100], tickvals=[-100, 0, 100], tickangle=0,
-                     title="Feature contribution<br>to model score<br>(percentage points)")
+def reliability_plot(frame):
+    data = co.reliability(frame)
+    fig = go.Figure(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", name="Score = observed share",
+                              line=dict(color=fg.REF, dash="dot", width=1.5), hoverinfo="skip"))
+    fig.add_trace(go.Scatter(x=data.score, y=data.observed, mode="lines+markers", name="Saved model scores",
+        line=dict(color=fg.ACCENT, width=2), marker=dict(size=9),
+        error_y=dict(type="data", symmetric=False, array=data.high-data.observed,
+                     arrayminus=data.observed-data.low, color=fg.INK2, thickness=1.5),
+        customdata=data[["n", "severe"]].to_numpy(),
+        hovertemplate="Mean score %{x:.1%}<br>Recorded severe %{y:.1%}<br>%{customdata[1]:,} severe / %{customdata[0]:,} reports<extra></extra>"))
+    fg._style(fig, "", "", 420)
+    fig.update_layout(margin=dict(l=8, r=15, t=55, b=65), showlegend=True,
+                      legend=dict(orientation="h", x=0, xref="container", y=1, yref="container", yanchor="top", font_size=14))
+    for axis in (fig.update_xaxes, fig.update_yaxes):
+        axis(range=[0, 1], tickvals=[0, .5, 1], tickformat=".0%", showgrid=True, gridcolor=fg.GRID)
+    fig.update_xaxes(title="Mean model score<br>in each bin (%)")
+    fig.update_yaxes(title="Recorded severe share<br>in each bin (%)")
     return fig
 
 
@@ -132,6 +138,8 @@ def render(root, explanation):
         return
     totals, data = co.summary(frame), co.grouped(frame)
     percent = lambda v: f"{v:.1%}" if np.isfinite(v) else "—"
+    if st.session_state.get("impact_question") == "Score drivers":
+        st.session_state["impact_question"] = "Score reliability"
     question = st.segmented_control("Decision question", QUESTIONS, default=QUESTIONS[0], required=True, key="impact_question")
     if question == QUESTIONS[0]:
         supported = data[data.severe >= 10]
@@ -144,13 +152,9 @@ def render(root, explanation):
     elif question == QUESTIONS[1]:
         largest = data.loc[data.fp.idxmax()]
         insight = ("Most false alarms", f"{int(largest.fp):,}", f"{largest['group']} · of {totals['fp']:,} total false alarms")
-    elif cohort.shap is not None and feature in cohort.shap:
-        effects = cohort.shap.loc[frame.index, feature].groupby(frame._group, observed=True).mean()
-        group = effects.abs().idxmax()
-        insight = ("Largest mean SHAP effect", f"{effects[group]*100:+.1f} pp", f"{group} · {ex.label(feature)} contribution")
     else:
-        largest = data.loc[data.mean_score.idxmax()]
-        insight = ("Highest mean model score", f"{largest.mean_score:.1%}", str(largest['group']))
+        insight = ("Reports flagged more severe", f"{totals['flagged_share']:.1%}",
+                   f"Recorded severe share {totals['recorded_share']:.1%}")
     kpis([("Analyzed sample", f"{totals['n']:,}", f"From {len(cohort.frame):,} saved future-period test rows"),
           ("Severe-case recall", percent(totals["recall"]), f"{totals['tp']:,} found / {totals['severe']:,} recorded severe"),
           ("Precision of flags", percent(totals["precision"]), f"{totals['tp']:,} true severe / {totals['alerts']:,} flags"),
@@ -191,16 +195,13 @@ def render(root, explanation):
         data = ordered(data, field, asc, "group")
         left, right = st.columns(2)
         with left, st.container(border=True, key="tile-impact-scores"):
-            st.markdown("### Do scores and flags track recorded severity?")
+            st.markdown("### Scores, alerts and actual severe reports")
             _plot(scores_plot(data), "impact_scores")
             st.caption("Each share uses all records in that group. Mean score differs from the fraction flagged; neither is a calibrated population-risk estimate. Subgroup differences can reflect correlated inputs and do not simulate changing a feature.")
-        with right, st.container(border=True, key="tile-impact-effects"):
-            st.markdown("### How does this feature contribute to individual scores?")
-            if cohort.shap is not None and feature in cohort.shap:
-                _plot(effects_plot(frame, cohort.shap, feature, data.group), "impact_effects")
-                st.caption("Saved SHAP contributions, in percentage points. Box = middle 50%; whiskers use 1.5 × IQR; dots beyond them are extreme effects. Positive values raise the more-severe score. These are distributions, not confidence intervals or causal effects.")
-            else:
-                st.info("This model has no saved, matching SHAP values. Feature-conditioned prediction diagnostics remain available on this page.")
+        with right, st.container(border=True, key="tile-impact-reliability"):
+            st.markdown("### Do scores match observed outcomes?")
+            _plot(reliability_plot(frame), "impact_reliability")
+            st.caption("Each point groups similar scores. Its height is the observed severe share; bars are 95% Wilson intervals. Points below the diagonal indicate scores above the observed share. This diagnoses saved results; it fits no new calibration model.")
     with st.expander("Group counts, scope and model-data connection"):
         st.dataframe(data.drop(columns=[c for c in data if c.endswith(("_low", "_high"))]), hide_index=True, width="stretch")
         st.download_button("Download analyzed groups", data.to_csv(index=False), "feature_impact_groups.csv", "text/csv")

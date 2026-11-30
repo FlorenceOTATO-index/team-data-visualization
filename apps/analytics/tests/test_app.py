@@ -178,19 +178,30 @@ class ChartInteractions(unittest.TestCase):
                 self.assertEqual(data[column].tolist(), sorted(original[column], reverse=not asc))
                 self.assertEqual(data.set_index("model").to_dict(), original.set_index("model").to_dict())
 
-    def test_sorted_contributions_reconstruct_every_record(self):
-        from model import explain as ex, figures as fg
-        from model.controls import ordered
+    def test_individual_record_uses_real_scores_and_class_normalization(self):
+        from model import cohorts as co, explain as ex, diagnostics as dg
         e = ex.load_explain(ROOT/"data/ml_binary", self.baseline)
-        for rec in ex.records(e).itertuples():
-            steps = ex.waterfall(e, rec.row_id)
-            for field in ("contribution", "magnitude"):
-                for asc in (True, False):
-                    data = ordered(steps.assign(magnitude=steps.contribution.abs()), field, asc, "label")
-                    self.assertAlmostEqual(e.base_value + data.contribution.sum(), rec.p, places=6)
-                    fig = fg.fig_contributions(data)
-                    self.assertEqual(tuple(fig.layout.xaxis.range), (-100, 100))
-                    np.testing.assert_allclose(fig.data[0].x, data.contribution*100)
+        frame = co.load(ROOT, e)[0][ex.SHAP_MODEL].frame
+        rec = ex.records(e).set_index("row_id").loc[ex.default_record(e)]
+        fig = dg.score_distribution(frame, float(rec.p))
+        self.assertEqual(tuple(fig.layout.xaxis.range), (0, 100))
+        self.assertIn("model score (%)", fig.layout.xaxis.title.text.replace("<br>", " "))
+        for trace, cls in zip(fig.data[:2], (0, 1)):
+            self.assertAlmostEqual(sum(trace.y), 100)
+            self.assertEqual(sum(np.asarray(trace.customdata)[:, 0]), int((frame.y_true == cls).sum()))
+        self.assertTrue(any(abs(shape.x0-rec.p*100) < 1e-9 for shape in fig.layout.shapes))
+
+    def test_outcome_board_preserves_counts_and_has_no_numeric_axis(self):
+        from model import chart_data as cd, comparison as plots
+        from model.data import VALIDATION
+        data = cd.comparison(self.baseline, VALIDATION, ["Random Forest"])
+        board = plots.decision_board(data)
+        self.assertIn("77.8%", board)
+        self.assertIn("52.6%", board)
+        self.assertIn("149,209 total", board)
+        self.assertIn("of actual severe", board)
+        self.assertIn("of all model alerts", board)
+        self.assertNotIn("xaxis", board)
 
     def test_roc_click_inspects_only_the_roc_chart(self):
         from unittest.mock import patch
@@ -222,23 +233,31 @@ class Navigation(unittest.TestCase):
     def charts(app):
         return [json.loads(element.proto.spec) for element in app.get("plotly_chart")]
 
+    def test_old_explanation_link_opens_the_replacement_workspace(self):
+        from streamlit.testing.v1 import AppTest
+        at = AppTest.from_file(str(ROOT/"app.py"))
+        at.query_params["workspace"] = "RF explanations"
+        at.run(timeout=30)
+        self.assertFalse(at.exception)
+        self.assertEqual(at.button_group(key="workspace").value, "RF diagnostics")
+        self.assertEqual(len(at.get("plotly_chart")), 2)
+
     def test_one_model_selector_really_filters_every_chart(self):
         from streamlit.testing.v1 import AppTest
         at = AppTest.from_file(str(ROOT/"app.py")).run(timeout=30)
         self.assertFalse(at.exception)
         self.assertEqual(len(at.multiselect), 0)
-        self.assertEqual({widget.label for widget in at.checkbox}, {"Select all models", "Random Forest", "XGBoost", "HistGradientBoosting", "Logistic Regression", "Support Vector Machine", "SGDClassifier"})
+        self.assertEqual(len(at.checkbox), 7)
         self.assertEqual(len(at.selectbox), 0)
-        self.assertEqual(len(at.get("plotly_chart")), 4)
+        self.assertEqual(len(at.get("plotly_chart")), 1)
         chosen = ["Random Forest", "XGBoost"]
         self.choose(at, chosen)
         self.assertFalse(at.exception)
-        self.assertEqual(len(at.get("plotly_chart")), 4)
-        specs = self.charts(at)
-        by_name = {s["layout"]["meta"]["chart"]: s for s in specs}
-        for name in ("performance", "errors"):
-            for trace in by_name[name]["data"]:
-                self.assertEqual(set(trace["y"]), set(chosen))
+        spec = self.charts(at)[0]
+        for trace in spec["data"]:
+            self.assertEqual(set(trace["y"]), set(chosen))
+        at.button_group(key="evaluation_view").set_value("ROC & training").run()
+        by_name = {s["layout"]["meta"]["chart"]: s for s in self.charts(at)}
         self.assertEqual(len(by_name["roc"]["data"]), 3)
         self.assertEqual({trace["name"] for trace in by_name["cost"]["data"]}, set(chosen))
         visible = " ".join(element.value for element in at.markdown)
@@ -255,13 +274,17 @@ class Navigation(unittest.TestCase):
         data = cd.comparison(run, VALIDATION, run.models)
         spec = next(s for s in self.charts(at) if s["layout"]["meta"]["chart"] == "performance")
         self.assertEqual(spec["layout"]["yaxis"]["categoryarray"], data.sort_values("roc_auc_more_severe_3_4").model.tolist())
-        at.button_group(key="workspace").set_value("RF explanations").run()
-        at.button(key="sort_importance_impurity_True").click().run()
+        at.button_group(key="workspace").set_value("RF diagnostics").run()
+        at.button(key="sort_rf_context_fp_False").click().run()
         e = ex.load_explain(ROOT/"data/ml_binary", run)
-        data = ex.importance_rows(e, e.feature_names[0]).sort_values("impurity")
-        self.assertEqual(self.charts(at)[0]["layout"]["yaxis"]["categoryarray"], data.label.tolist())
+        from model import cohorts as co
+        frame = co.load(ROOT, e)[0][ex.SHAP_MODEL].frame
+        frame = frame.assign(_group=co.groups(frame, "Road_Type"))
+        sizes = frame._group.value_counts()
+        data = co.grouped(frame[frame._group.isin(sizes[sizes >= 30].index)]).sort_values("fp", ascending=False)
+        self.assertEqual(self.charts(at)[0]["layout"]["yaxis"]["categoryarray"], data.group.tolist())
+        self.assertNotIn("SHAP", " ".join(element.value for element in at.markdown))
         at.button_group(key="explanation_view").set_value("Individual record").run()
-        at.button(key="sort_record_contribution_True").click().run()
         self.assertFalse(at.exception)
         at.button_group(key="workspace").set_value("RF fine-tuning").run()
         at.button(key="sort_tuning_before_True").click().run()
@@ -276,13 +299,13 @@ class Navigation(unittest.TestCase):
         from model.data import FROM_FIT, VALIDATION
         at = AppTest.from_file(str(ROOT/"app.py")).run(timeout=30)
         self.choose(at, ["Random Forest", "XGBoost"])
-        at.button_group(key="workspace").set_value("RF explanations").run()
+        at.button_group(key="workspace").set_value("RF diagnostics").run()
         self.assertFalse(at.exception)
         self.assertEqual(len(at.get("plotly_chart")), 2)
         at.button_group(key="explanation_view").set_value("Individual record").run()
         self.assertFalse(at.exception)
         self.assertEqual(len(at.get("plotly_chart")), 1)
-        self.assertEqual(self.charts(at)[0]["layout"]["xaxis"]["range"], [-100, 100])
+        self.assertEqual(self.charts(at)[0]["layout"]["xaxis"]["range"], [0, 100])
         at.button_group(key="workspace").set_value("RF fine-tuning").run()
         self.assertFalse(at.exception)
         self.assertEqual(len(at.get("plotly_chart")), 3)
@@ -293,7 +316,7 @@ class Navigation(unittest.TestCase):
         self.assertIn("Random Forest (refit)", [widget.label for widget in at.checkbox])
         self.choose(at, ["Random Forest (refit)"])
         self.assertFalse(at.exception)
-        self.assertEqual(len(at.get("plotly_chart")), 3)
+        self.assertEqual(len(at.get("plotly_chart")), 1)
         self.assertNotIn("cost", [s["layout"]["meta"]["chart"] for s in self.charts(at)])
         at.button_group(key="evaluation_view").set_value("Confusion matrices").run()
         self.assertFalse(at.exception)

@@ -5,10 +5,10 @@ import streamlit as st
 
 import analysis_data as ad
 from model import dashboard as ml
-from model import impact
+from model import impact, diagnostics
 
 ROOT = Path(__file__).resolve().parent
-VIEWS = ("Model evaluation", "Feature impact", "RF explanations", "RF fine-tuning")
+VIEWS = ("Model evaluation", "Feature impact", "RF diagnostics", "RF fine-tuning")
 
 st.set_page_config(page_title="US Accidents | Model results", page_icon="📊", layout="wide")
 st.markdown(ml.STYLE, unsafe_allow_html=True)
@@ -29,6 +29,12 @@ html{font-size:17px}
 }
 </style>""", unsafe_allow_html=True)
 
+# Migrate links from the earlier explanation workspace.
+if st.query_params.get("workspace") == "RF explanations":
+    st.session_state["workspace"] = "RF diagnostics"
+    st.query_params["workspace"] = "RF diagnostics"
+    st.rerun()
+
 # Remove obsolete focus/ranking controls from previously shared links.
 for key in ("model", "metric", "view"):
     if key in st.query_params:
@@ -44,7 +50,7 @@ for key in (ml.SPLIT, ml.MODELS, ml.FEATURE, ml.RECORD, ml.EVALUATION_VIEW, ml.E
 st.markdown('<div class="board-title">US Accidents · Model results</div>', unsafe_allow_html=True)
 nav, reload = st.columns([6, 1], vertical_alignment="bottom")
 with nav:
-    view = st.segmented_control("Workspace", VIEWS, default=VIEWS[0], required=True,
+    view = st.segmented_control("Workspace", VIEWS, default=None if "workspace" in st.session_state else VIEWS[0], required=True,
                                 key="workspace", bind="query-params", label_visibility="collapsed")
 with reload:
     if st.button("Reload results", width="stretch", help="Clear cached results after replacing a complete result bundle."):
@@ -67,8 +73,8 @@ try:
         ml.baseline_view(run, ROOT)
     elif view == "Feature impact":
         impact.render(ROOT, ml.get_explain(ROOT, run))
-    elif view == "RF explanations":
-        ml.explain_view(run, ROOT)
+    elif view == "RF diagnostics":
+        diagnostics.render(ROOT, ml.get_explain(ROOT, run))
     else:
         ml.tuning_view(run, ROOT)
 except (ValueError, FileNotFoundError) as error:

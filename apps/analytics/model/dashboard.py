@@ -44,7 +44,17 @@ STYLE = """<style>
 .kpi-note{font-size:14px;color:#adc0d7;line-height:1.4;overflow-wrap:anywhere}
 .kpi-compact{gap:8px;margin:.4rem 0 .7rem}.kpi-compact .kpi-card{padding:9px 11px}
 .kpi-compact .kpi-value{font-size:25px;margin:3px 0}.kpi-compact .kpi-label,.kpi-compact .kpi-note{font-size:14px}
-[class*="st-key-tile-impact-"] h3{font-size:20px;line-height:1.35;min-height:2.7em}
+.decision-scroll{overflow-x:auto}.decision-board{width:100%;border-collapse:collapse;table-layout:fixed;font-size:15px}
+.decision-board th,.decision-board td{border:0;border-bottom:1px solid #2a3c55;padding:10px 6px;text-align:left;vertical-align:middle}
+.decision-board thead th{font-weight:650;color:#edf3fb;font-size:14px;line-height:1.35}
+.decision-board th:first-child{width:27%;overflow-wrap:anywhere}.decision-board thead span{display:block;color:#adc0d7;font-size:12px;font-weight:400;margin-top:3px}
+.decision-board tbody th{font-weight:500;line-height:1.3}.decision-value{font-size:18px;color:#edf3fb;font-weight:650}
+.decision-board tbody tr:hover{background:#172940}
+.decision-track{height:8px;margin-top:6px;background:var(--remainder);border-radius:2px;overflow:hidden}
+.decision-track span{display:block;background:#63d8cb;height:100%}.decision-note{font-size:12px;color:#adc0d7;margin-top:4px}
+.decision-legend{display:flex;align-items:center;flex-wrap:wrap;gap:7px;font-size:13px;color:#adc0d7;margin-top:14px}
+.decision-legend span{width:8px;height:8px;border-radius:2px}.legend-correct{background:#63d8cb}.legend-missed{background:#fb929e}.legend-alarm{background:#f3bf6a}
+:is([class*="st-key-tile-impact-"],[class*="st-key-tile-rf-"],[class*="st-key-tile-record-"]) h3{font-size:20px;line-height:1.35;min-height:2.7em}
 @media(max-width:850px){.kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi-value{font-size:28px}
 .kpi-card:last-child:nth-child(odd){grid-column:1/-1}}
 .dash-empty{color:#adc0d7;font-size:1rem;margin:.3rem 0 .6rem}
@@ -52,10 +62,9 @@ STYLE = """<style>
 .eval-cohort span{color:#adc0d7;margin-left:.6rem}
 @media(max-width:700px){
 .st-key-evaluation_view [role="radio"]{flex:1 1 100%!important}
-:is(.st-key-tile-importance,.st-key-tile-dependence) [data-testid="stElementContainer"]:has(.stPlotlyChart){overflow-x:auto}
-:is(.st-key-tile-importance,.st-key-tile-dependence) [data-testid="stFullScreenFrame"]:has(.stPlotlyChart){min-width:620px}
-.st-key-tile-errors [data-testid="stElementContainer"]:has(.stPlotlyChart){overflow-x:auto}
-.st-key-tile-errors [data-testid="stFullScreenFrame"]:has(.stPlotlyChart){min-width:580px}
+.st-key-tile-rf-map [data-testid="stElementContainer"]:has(.stPlotlyChart){overflow-x:auto}
+.st-key-tile-rf-map [data-testid="stFullScreenFrame"]:has(.stPlotlyChart){min-width:560px}
+.decision-board{min-width:430px}
 }
 </style>"""
 
@@ -135,36 +144,10 @@ def _rel(p: Path, root: Path) -> str:
         return str(p)
 
 
-def _on_select(key: str, models: list, by: str, target: str = FEATURE, curves: tuple | None = None) -> None:
-    """Chart click -> ``st.session_state[target]`` (the chosen model, or the chosen feature). ``by`` = 'point' (a point
-    per option, in ``models`` order) or 'curve' (a trace per option); ``None`` marks a mark that is no option, such as
-    the chance line. With ``curves``, clicks on other traces are ignored."""
-    try:
-        points = st.session_state[key]["selection"]["points"]
-    except (KeyError, TypeError):
-        return
-    if not points:
-        return
-    p = points[0]
-    if curves is not None and p.get("curve_number") not in curves:
-        return
-    i = p.get("point_index", p.get("point_number")) if by == "point" else p.get("curve_number")
-    if not isinstance(i, int) or not 0 <= i < len(models) or models[i] is None:
-        return
-    st.session_state[target] = models[i]
-
-
-def chart(fig, key: str, models: list | None = None, by: str = "point", name: str = "", target: str = FEATURE,
-          curves: tuple | None = None) -> None:
-    """A Plotly chart; with ``models`` a click on a mark chooses that option (a model, or with ``target=FEATURE`` a
-    feature) across the page. ``name`` is stored in the figure's ``layout.meta`` (it identifies the chart in tests;
-    nothing is drawn)."""
+def chart(fig, key: str, name: str = "") -> None:
+    """Render a saved-result chart with a stable name for interaction checks."""
     fig.update_layout(meta={"chart": name or key})
-    if models is None:
-        st.plotly_chart(fig, width="stretch", config=fg.CONFIG, theme=None, key=key)
-    else:
-        st.plotly_chart(fig, width="stretch", config=fg.CONFIG, theme=None, key=key, selection_mode="points",
-                        on_select=partial(_on_select, key, models, by, target, curves))
+    st.plotly_chart(fig, width="stretch", config=fg.CONFIG, theme=None, key=key)
 
 
 def tile(name: str, width="stretch"):
@@ -192,107 +175,6 @@ def _sync_models(run: BaselineRun, split: str, options: list[str]) -> None:
             st.session_state[MODELS] = [e for e in cur if e in options]
     st.session_state["_models_split"] = split
 
-
-def _choice(key: str, options: list[str], default: str, fmt=str) -> str:
-    """The current value of a select box bound to the URL; ``default`` when unset or not an option. The URL holds the
-    label the box shows (``fmt`` of the option), so a shared link is read back through that label."""
-    current = st.session_state.get(key)
-    if current is None and key in st.query_params:
-        shown = {fmt(o): o for o in options}
-        current = shown.get(st.query_params[key], st.query_params[key])
-    if current not in options:
-        current = default
-    st.session_state[key] = current
-    return current
-
-
-def explain_view(run: BaselineRun, root: Path) -> None:
-    """Global patterns and an explicitly labelled individual-record explanation."""
-    e = get_explain(root, run)
-    if not e.ready:
-        with tile("explain"):
-            tile_head("Feature importance and SHAP")
-            if e.status == "invalid":
-                st.error("**The importance or SHAP files failed a check**, so nothing is shown.\n\n"
-                         + "\n".join(f"- {x}" for x in e.errors))
-            else:
-                st.info("Missing explanation files: " + ", ".join(e.missing_files))
-        return
-    names = e.feature_names
-    feature = _choice(FEATURE, names, names[0], ex.label)
-    view = st.segmented_control("Explanation view", ("Feature patterns", "Individual record"),
-                                key=EXPLANATION_VIEW, default=None if EXPLANATION_VIEW in st.session_state else "Feature patterns", required=True)
-    kpis([("SHAP cohort", f"{e.cohort_rows:,}", ex.SHAP_MODEL + " · future-period test sample"),
-          ("Explained features", str(len(e.feature_names)), "All inputs of the RF refit"),
-          ("Local examples", str(e.local.row_id.nunique()), "Saved individual explanations"),
-          ("Impurity model sample", "10%", "Separate GPU Random Forest (cuML)")])
-    if view == "Feature patterns":
-        with tile("importance"):
-            d = ex.importance_rows(e, feature)
-            tile_head(ex.importance_takeaway(e))
-            field, asc = sort_buttons("sort_importance", {"shap": "Mean |SHAP|", "impurity": "Impurity importance"},
-                                      ("shap", False))
-            d = ordered(d, field, asc, "label")
-            fig = fg.fig_importance(d, feature, f"Mean |SHAP| · {ex.SHAP_MODEL}",
-                                    f"Impurity importance · {e.importance_short}", height=EXPLAIN_HEIGHT)
-            chart(fig, f"imp_{feature}", list(d["feature"]), name="importance", target=FEATURE)
-            st.caption("Both panels use the same feature order. Click a bar to inspect that feature below. "
-                       "The two importance measures come from different models and are not interchangeable.")
-        with tile("dependence"):
-            st.selectbox("Feature to inspect", names, key=FEATURE, format_func=ex.label, bind="query-params")
-            dep = ex.dependence(e, feature)
-            tile_head(ex.dependence_takeaway(dep))
-            if dep.kind == "numeric":
-                fig = fg.fig_shap_numeric(dep.points, dep.bins, dep.label, height=EXPLAIN_HEIGHT)
-            else:
-                groups = dep.groups.assign(magnitude=dep.groups["mean"].abs())
-                field, asc = sort_buttons("sort_dependence", {"mean": "Average signed effect", "magnitude": "Effect magnitude"},
-                                          ("mean", False))
-                fig = fg.fig_shap_groups(ordered(groups, field, asc, "group"), height=EXPLAIN_HEIGHT)
-            chart(fig, f"dep_{feature}", name="dependence")
-            if dep.shown < dep.total:
-                st.caption(f"The {dep.shown} most common of {dep.total} groups; sorting reorders these same groups.")
-    else:
-        with tile("record"):
-            recs = ex.records(e).set_index("row_id", drop=False)
-            name = lambda r: ex.record_name(recs.loc[r])
-            rid = _choice(RECORD, list(recs.index), ex.default_record(e), name)
-            st.selectbox("Accident to explain", list(recs.index), key=RECORD, format_func=name, bind="query-params")
-            rec = recs.loc[rid]
-            actual = "More severe" if rec.y_true else "Less severe"
-            predicted = "More severe" if rec.y_pred else "Less severe"
-            tile_head(f"Recorded: {actual} · Predicted: {predicted}")
-            outcomes = {"false_alarm": "False alarm: the model predicted more severe, but the recorded accident was less severe.",
-                        "missed": "Missed severe accident: the model predicted less severe, but the recorded accident was more severe.",
-                        "caught": "Correct more-severe prediction: the model and recorded class agree.",
-                        "correct": "Correct less-severe prediction: the model and recorded class agree."}
-            st.info(outcomes[rec.outcome])
-            kpis([("More-severe model score", f"{rec.p:.1%}", "Saved RF refit prediction"),
-                  ("Classification cutoff", f"{ex.THRESHOLD:.0%}", "At or above = predicted more severe"),
-                  ("SHAP reference score", f"{e.base_value:.1%}", "Starting point of this explanation")], compact=True)
-            steps = ex.waterfall(e, rid)
-            net = float(steps.contribution.sum())*100
-            st.markdown(f"**How the score is built:** {e.base_value:.1%} reference score "
-                        f"{net:+.1f} percentage points from all features = **{rec.p:.1%}**. "
-                        f"A score at or above {ex.THRESHOLD:.0%} is classified as more severe.")
-            named = steps[steps.feature.notna()]
-            first = named.iloc[0]
-            st.markdown(f"The largest individual contribution is **{first['label']}**: "
-                        f"**{first.contribution*100:+.1f} percentage points** relative to the reference score.")
-            st.caption("The reference score is the starting point of the SHAP explanation; the cutoff is the classification rule. "
-                       "A model score is not a calibrated accident-risk estimate. These effects explain this prediction, not causes of severity.")
-            field, asc = sort_buttons("sort_record", {"contribution": "Signed effect", "magnitude": "Effect magnitude"},
-                                      ("magnitude", False))
-            steps = ordered(steps.assign(magnitude=steps.contribution.abs()), field, asc, "label")
-            chart(fg.fig_contributions(steps, height=500), f"effects_{rid}", name="contributions")
-            st.caption("Each bar starts at zero. Pink raises the more-severe score; blue lowers it. "
-                       "pp = percentage points. The eight largest individual effects are shown; the remaining effects are summed into Other features. "
-                       "The full −100 to +100 pp scale is fixed across accidents and sort orders.")
-    with st.expander(f"Explainability checks ({len(e.checks)} passed)"):
-        st.markdown(f"`{_rel(e.root, root)}/{ex.IMPORTANCE_DIR}/` and `{_rel(e.root, root)}/{ex.SHAP_DIR}/`\n"
-                    + "\n".join(f"- {x}" for x in e.checks))
-        for w in e.warnings:
-            st.warning(w)
 
 
 def tuning_view(run: BaselineRun, root: Path) -> None:
@@ -463,59 +345,47 @@ def matrices(run, split, data) -> None:
 
 def baseline_view(run: BaselineRun, root: Path) -> None:
     split, models = filters(run)
-    view = st.segmented_control("Result view", ("Comparisons", "Confusion matrices"),
+    view = st.segmented_control("Result view", ("Comparisons", "ROC & training", "Confusion matrices"),
                                 key=EVALUATION_VIEW, default=None if EVALUATION_VIEW in st.session_state else "Comparisons", required=True)
     less, more = run.class_sizes[split]
     total = less + more
-    label = "Validation data" if split == VALIDATION else "Future-period test data"
-    kpis([("Evaluated accidents", f"{total:,}", label),
-          ("Recorded more severe", f"{more/total:.1%}", f"{more:,} accidents · Severity 3–4"),
-          ("Models compared", str(len(models)), "Checked models only"),
-          ("Majority-class accuracy", f"{less/total:.1%}", "Predicting less severe for every accident")])
+    label = "Validation" if split == VALIDATION else "Future-period test"
     if not models:
         st.info("Check at least one model in Models to compare.")
         return
     data = cd.comparison(run, split, models)
+    best = data.loc[data.macro_f1.idxmax()]
+    precise = data.loc[data.precision.idxmax()]
+    kpis([("Evaluated reports", f"{total:,}", f"{label} · {len(models)} models"),
+          ("Recorded more severe", f"{more/total:.1%}", f"{more:,} reports · Severity 3–4"),
+          ("Highest displayed Macro-F1", f"{best.macro_f1:.3f}", best.model),
+          ("Most reliable alerts", f"{precise.precision:.1%}", precise.model + " · alert precision")])
     if view == "Confusion matrices":
         matrices(run, split, data)
-    else:
-        left, right = st.columns(2, gap="medium")
-        with left, tile("performance"):
-            tile_head("Compare model performance")
-            best = data.loc[data.macro_f1.idxmax()]
-            auc_best = data.loc[data.roc_auc_more_severe_3_4.idxmax()]
-            kpis([("Highest shown Macro-F1", f"{best.macro_f1:.3f}", best.model),
-                  ("Highest shown ROC-AUC", f"{auc_best.roc_auc_more_severe_3_4:.3f}", auc_best.model)], compact=True)
-            field, asc = sort_buttons("sort_performance", {c: label for c, label, _ in compare.METRICS}, ("macro_f1", False))
-            chart(compare.performance(ordered(data, field, asc, "model")), f"performance_{split}", name="performance")
-        with right, tile("errors"):
-            tile_head("Find severe accidents with fewer false alarms")
-            found = data.loc[data.recall.idxmax()]
-            lean = data.loc[data.alarms_per_10000.idxmin()]
-            kpis([("Highest severe-case recall", f"{found.recall:.1%}", found.model),
-                  ("Fewest false alarms / 10k", f"{lean.alarms_per_10000:,.0f}", lean.model)], compact=True)
-            field, asc = sort_buttons("sort_errors", {c: label for c, label, *_ in compare.ERRORS}, ("recall", False))
-            chart(compare.errors(ordered(data, field, asc, "model")), f"errors_{split}", name="errors")
-            with st.expander("What decision does this comparison support?"):
-                st.markdown("**Detection:** recall = severe accidents found / recorded severe accidents. "
-                            "**Workload:** false alarms / all evaluated accidents × 10,000. A false alarm is a less-severe accident flagged as more severe. "
-                            "Compare higher recall with lower false-alarm workload; the two panels deliberately use different denominators. "
-                            "Counts alone can hide poor detection when severe cases are rare. Severity here describes recorded traffic impact.")
+    elif view == "ROC & training":
         left, right = st.columns(2, gap="medium")
         with left, tile("roc"):
-            tile_head("ROC curves across score thresholds")
-            st.caption("Ranking quality across saved score cutoffs. The diagonal represents chance.")
+            tile_head("How well do models rank severe reports?")
             roc_chart(run, split, models)
         with right, tile("cost"):
-            tile_head("Training time and macro-F1")
-            st.caption("Linear axes start at zero. One observed fit per candidate; this is not a controlled speed benchmark.")
+            tile_head("What fitting time buys this Macro-F1?")
             candidates = data[~data.refit]
             if candidates.empty:
                 st.info("The refit uses more training rows, so its fitting time is excluded from this comparison.")
             else:
                 chart(compare.cost(candidates), f"cost_{split}", name="cost")
-            if data.refit.any():
-                st.caption("The refit is excluded here because it was trained on the larger development set.")
+            st.caption("Linear axes. Candidate times are individual fits on the same training cohort, rather than controlled speed benchmarks. The refit uses a larger training set and is excluded.")
+    else:
+        left, right = st.columns([1.05, 1], gap="medium")
+        with left, tile("performance"):
+            tile_head("Compare class-balanced model scores")
+            field, asc = sort_buttons("sort_performance", {c: label for c, label, _ in compare.METRICS}, ("macro_f1", False))
+            chart(compare.performance(ordered(data, field, asc, "model")), f"performance_{split}", name="performance")
+        with right, tile("errors"):
+            tile_head("Severe detection and alert reliability")
+            field, asc = sort_buttons("sort_errors", {c: label for c, label in compare.ERRORS}, ("recall", False))
+            st.markdown(compare.decision_board(ordered(data, field, asc, "model")), unsafe_allow_html=True)
+            st.caption("Filled teal shows the correct share of each 100% bar. The remaining share is missed severe cases (pink) or false alarms (amber). Workload uses all evaluated reports as its denominator.")
     with st.expander("Metrics and counts for the checked models"):
         columns = ["model", "macro_f1", "balanced_accuracy", "roc_auc_more_severe_3_4", "accuracy", "recall", "precision", "tp", "fn", "fp", "tn"]
         st.dataframe(data[[c for c in columns if c in data]], hide_index=True, width="stretch")
@@ -534,8 +404,8 @@ def about(run: BaselineRun, root: Path) -> None:
             f"{counts['chronological_test_sample']:,} records and was not used for selection. Candidate test results "
             "come from the fit-only models; the refit is labeled separately.\n\n"
             "**Error counts.** A missed severe accident is an actual more-severe record labeled less severe. "
-            "A false alarm is an actual less-severe record labeled more severe. The grouped error chart divides each "
-            "count by the entire evaluation cohort and scales to 10,000 reports. This is a report-based workload comparison, "
+            "A false alarm is an actual less-severe record labeled more severe. The outcome board shows recall over actual severe cases, "
+            "precision over model alerts, and false-alarm workload per 10,000 evaluated reports. This is a report-based workload comparison, "
             "not population accident risk. Confusion-matrix percentages use each actual class as their denominator.\n\n"
             "**Verified matrices.** The refit's confusion matrix is stored. Candidate matrices are reconstructed "
             "from the stored accuracy, balanced accuracy and class supports, then verified against the remaining "

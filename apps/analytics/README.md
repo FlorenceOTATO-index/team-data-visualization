@@ -1,6 +1,6 @@
 # US Accidents · Model results
 
-One Streamlit app with four workspaces: **Model evaluation**, **Feature impact**, **RF explanations**, and **RF fine-tuning**. The interface and submission-facing documentation are in English. Data, models and explanation sources are explicitly distinguished.
+One Streamlit app with four workspaces: **Model evaluation**, **Feature impact**, **RF diagnostics**, and **RF fine-tuning**. The interface and submission-facing documentation are in English. Data, models and explanation sources are explicitly distinguished.
 
 ## Launch
 
@@ -46,7 +46,7 @@ KPI cards replace the cohort subtitle and summarize evaluated records, the recor
 Each comparison answers a different question:
 
 - **Grouped model performance:** macro-F1, balanced accuracy and ROC-AUC, with fixed 0–1 score ticks and larger labels. Higher is better. Each model occupies a row; colors identify metrics. The refit uses solid metric colors and is explicitly named because it uses more training rows.
-- **Detection versus review workload:** two aligned dot panels compare severe-case recall (higher is better) and false alarms per **10,000 evaluated accident reports** (lower is better). Recall uses recorded severe cases as its denominator; workload uses all evaluated reports. This separates detection quality from review volume when severe cases are rare. Hover shows exact counts, class support and flag precision. No monetary costs are assigned to the two error types.
+- **Detection and alert outcomes:** a compact comparison board directly labels severe-case recall, alert precision and false alarms per **10,000 evaluated accident reports**. Teal shows the correct share of each 100% bar; the remainder shows missed severe cases or false alarms. Headers state each denominator, hover reveals exact counts, and no numerical axes are drawn for these in-cell proportions. The board compares detection and review workload without assigning costs to the two error types.
 - **ROC curves:** ranking quality across stored score thresholds. AUCs shown on hover and in the performance chart come from the metrics files; the dotted diagonal represents chance. Click a curve point to keep its model, AUC and operating rates visible while dimming the other curves. Double-clicking a legend name isolates that curve. This inspection affects only the ROC chart.
 - **Training time versus macro-F1:** the observed quality/time trade-off for candidates trained on the same fit cohort. Time uses a linear axis starting at zero; macro-F1 uses the full 0–1 range. There was one observed fit per model, so this is not a controlled speed benchmark. The refit is excluded because its training cohort is larger.
 - **Confusion matrices:** a dedicated Result view opens the matrices directly, with compact cards that wrap to the available screen width. There is one matrix per checked model. Rows are actual classes and columns are predicted classes. The large percentage uses the actual row as its denominator; the count is on a separate line. All matrices use the same 0–100% scale. Class definitions appear once in the app heading.
@@ -61,7 +61,7 @@ The **Feature impact** workspace investigates three practical questions for a se
 
 - **Detection gaps:** which groups have weak severe-case recall, and which groups account for the most missed severe cases? Recall dots with 95% Wilson intervals are paired with absolute missed-case counts. A low rate in a tiny group and a large missed-case volume answer different questions.
 - **Alert workload:** which groups contribute the most false alarms, and how often is a flag correct? Stacked true/false alert counts are paired with precision and its sampling intervals.
-- **Score drivers:** do mean scores and flag fractions track recorded severe shares, and how does the selected feature contribute to individual scores? Grouped bars are paired with the matching RF SHAP distributions on a fixed −100 to +100 percentage-point scale. These are associations and explanations of saved predictions, not feature interventions.
+- **Score reliability:** do mean scores and flag fractions track recorded severe shares? Grouped bars are paired with a reliability curve: mean model score in each bin versus its observed severe share, with 95% Wilson intervals. The diagonal represents equality. This inspects saved held-out predictions; it fits no calibrator and performs no feature intervention.
 
 The current source is the **3,000-row random future-period test SHAP cohort for Random Forest (refit)**, not the full 1,361,783-row test set. It contains 175 recorded severe cases before filtering. The user can choose a feature, filter groups and road/weather/daylight context, and set a minimum group size. Numeric bins are defined from the full model-specific saved cohort before filters; hour and weekday groups retain their calendar meaning. At most 12 eligible groups are displayed. Excluded rows are disclosed; all KPI cards, insights, charts and downloads use exactly the same remaining rows.
 
@@ -69,7 +69,7 @@ KPI cards report analyzed rows, severe-case recall, flag precision, false alarms
 
 ### Connecting another model
 
-No additional model is presented as having RF explanations. To add saved row-level results, place a Parquet file and `registry.json` in `data/model_cohorts/`:
+Each model is assessed from its own saved predictions. To add saved row-level results, place a Parquet file and `registry.json` in `data/model_cohorts/`:
 
 ```json
 {
@@ -85,13 +85,15 @@ No additional model is presented as having RF explanations. To add saved row-lev
 
 Each row must contain a unique non-null `row_id`, binary `y_true` and `y_pred` (0 = less severe; 1 = more severe), finite `p_more_severe` in [0, 1], and observed feature columns. Use the saved model's original labels and score transformation; retain its training/threshold provenance with the source results. Feature columns must describe observed inputs, not SHAP values. Standard calendar fields use `Start_Hour` 0–23 and `Start_DayOfWeek` 0 = Monday. Files must remain inside the registry directory. Invalid models are excluded with a validation message. Use a representative held-out sample and disclose its sampling design with the source results; do not mix fit, validation and test rows.
 
-The new model becomes available in the single model selector. Its charts use its own rows and predictions. Without matching saved SHAP values, it receives prediction/group diagnostics and an explicit unavailable state for contribution distributions; RF SHAP values are never reused for it. This connector performs no training or inference in the web app. The curated source manifest remains separate from optional, user-supplied cohorts.
+The new model becomes available in the single model selector. All group metrics and reliability curves use its own rows and predictions. No feature-attribution outputs are required. This connector performs no training or inference in the web app. The curated source manifest remains separate from optional, user-supplied cohorts.
 
-## RF explanations and fine-tuning
+## RF diagnostics and fine-tuning
 
-The **3,000-record SHAP cohort** explains the selected full-data scikit-learn Random Forest refit. Feature patterns links global importance to feature dependence. Individual record separately states the recorded class, predicted class, more-severe model score, classification cutoff and SHAP reference score. The signed contribution chart uses a fixed −100 to +100 percentage-point axis centred on zero; its eight largest individual effects and the sum of remaining effects reconstruct the score from the reference. These explain a prediction, not causal effects or calibrated accident risk.
+**Error patterns** uses the verified 3,000-record random future-period test prediction cohort of the full-data scikit-learn Random Forest refit. A feature selector groups observed inputs; minimum group size and a 12-group display limit keep the views readable. A heatmap reports severe recall, alert precision, balanced accuracy and severe-class F1, all in **percent** and on a shared 0–100% colour scale. The adjacent grouped bars report false alarms and missed severe cases in **report counts**. They show performance and error volume by context, rather than claiming causal feature importance.
 
-The impurity-importance panel belongs to a **different cuML forest trained on stratified 10% samples** (624,891 train / 136,178 test records). Its source is labeled beside the SHAP source. It must not be attributed to the full-data refit or tuned forest.
+**Individual record** shows a saved accident's actual class, predicted class and model score. A score-distribution histogram uses an absolute **0–100% model-score x-axis**, with the saved classification cutoff and current record marked. Each actual class is normalized separately on the y-axis. Nearby-score KPI cards describe all sample reports within ±5 percentage points of the selected score, including their recorded severe share. These descriptive nearby outcomes do not recalibrate the selected record. An observed-input table gives the case context. This replaces the earlier contribution plots and the mixture of full-data SHAP and sampled-model impurity importance.
+
+The layout takes its hierarchy from the repository's `reports/230_final.twbx`: a focused KPI strip, direct values, shared ordering and explicit units. This app's content remains model evaluation, errors and score reliability, rather than EDA rates.
 
 **RF fine-tuning** compares cuML defaults and the selected tuned configuration on the same 12 features, 6,248,916 training records and 1,361,783 future-period test records. Macro-F1 changes from **0.5407 to 0.5566**, severe-class recall from **0.1074 to 0.1633**, and accuracy from **0.9165 to 0.9064**. Grouped scores and separate before/after confusion matrices expose this trade-off. Selection uses five chronological training folds, not the test cohort. All saved fold means are verified; incomplete configurations are excluded without asserting an unproven termination cause.
 
@@ -105,7 +107,7 @@ The baseline outputs come from team commit `acaf559`; sampled cuML importance fr
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-The tests cover artifact integrity, numeric consistency, error denominators, real model filtering, cohort switching, refit rendering, full-scale axes, chart sorting, ROC selection scope, SHAP additivity after sorting, compact matrices, empty selections and workspace navigation. Only the selected workspace renders, and there is no polling or training in the app. Use **Reload results** after replacing a complete result bundle.
+The tests cover artifact integrity, numeric consistency, error denominators, real model filtering, cohort switching, refit rendering, full-scale axes, chart sorting, ROC selection scope, score-bin reconciliation, per-class histogram normalization, compact matrices, empty selections and workspace navigation. Only the selected workspace renders, and there is no polling or training in the app. Use **Reload results** after replacing a complete result bundle.
 
 Optional input overrides: `DATA230_BINARY_DIR`, `DATA230_RF_TUNING_DIR`, `DATA230_CLEANING_LOG`. Do not mix files from different runs.
 
