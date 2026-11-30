@@ -45,15 +45,12 @@ STYLE = """<style>
 .kpi-compact{gap:8px;margin:.4rem 0 .7rem}.kpi-compact .kpi-card{padding:9px 11px}
 .kpi-compact .kpi-value{font-size:25px;margin:3px 0}.kpi-compact .kpi-label,.kpi-compact .kpi-note{font-size:14px}
 .decision-scroll{overflow-x:auto}.decision-board{width:100%;border-collapse:collapse;table-layout:fixed;font-size:15px}
-.decision-board th,.decision-board td{border:0;border-bottom:1px solid #2a3c55;padding:10px 6px;text-align:left;vertical-align:middle}
+.decision-board th,.decision-board td{border:0;border-bottom:1px solid #2a3c55;padding:11px 6px;text-align:right;vertical-align:middle;font-variant-numeric:tabular-nums}
 .decision-board thead th{font-weight:650;color:#edf3fb;font-size:14px;line-height:1.35}
-.decision-board th:first-child{width:27%;overflow-wrap:anywhere}.decision-board thead span{display:block;color:#adc0d7;font-size:12px;font-weight:400;margin-top:3px}
+.decision-board th:first-child{width:25%;text-align:left;overflow-wrap:anywhere}.decision-board thead span{display:block;color:#adc0d7;font-size:13px;font-weight:400;margin-top:3px}
 .decision-board tbody th{font-weight:500;line-height:1.3}.decision-value{font-size:18px;color:#edf3fb;font-weight:650}
 .decision-board tbody tr:hover{background:#172940}
-.decision-track{height:8px;margin-top:6px;background:var(--remainder);border-radius:2px;overflow:hidden}
-.decision-track span{display:block;background:#63d8cb;height:100%}.decision-note{font-size:12px;color:#adc0d7;margin-top:4px}
-.decision-legend{display:flex;align-items:center;flex-wrap:wrap;gap:7px;font-size:13px;color:#adc0d7;margin-top:14px}
-.decision-legend span{width:8px;height:8px;border-radius:2px}.legend-correct{background:#63d8cb}.legend-missed{background:#fb929e}.legend-alarm{background:#f3bf6a}
+.decision-note{font-size:12px;color:#adc0d7;margin-top:4px;white-space:nowrap}
 :is([class*="st-key-tile-impact-"],[class*="st-key-tile-rf-"],[class*="st-key-tile-record-"]) h3{font-size:20px;line-height:1.35;min-height:2.7em}
 @media(max-width:850px){.kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi-value{font-size:28px}
 .kpi-card:last-child:nth-child(odd){grid-column:1/-1}}
@@ -385,7 +382,7 @@ def baseline_view(run: BaselineRun, root: Path) -> None:
             tile_head("Severe detection and alert reliability")
             field, asc = sort_buttons("sort_errors", {c: label for c, label in compare.ERRORS}, ("recall", False))
             st.markdown(compare.decision_board(ordered(data, field, asc, "model")), unsafe_allow_html=True)
-            st.caption("Filled teal shows the correct share of each 100% bar. The remaining share is missed severe cases (pink) or false alarms (amber). Workload uses all evaluated reports as its denominator.")
+            st.caption("Counts below each percentage show found / actual severe and true severe / all alerts. False alarms per 10,000 use all evaluated reports as the denominator. Higher detection and precision are better; fewer false alarms are better.")
     with st.expander("Metrics and counts for the checked models"):
         columns = ["model", "macro_f1", "balanced_accuracy", "roc_auc_more_severe_3_4", "accuracy", "recall", "precision", "tp", "fn", "fp", "tn"]
         st.dataframe(data[[c for c in columns if c in data]], hide_index=True, width="stretch")

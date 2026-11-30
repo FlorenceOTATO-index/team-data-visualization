@@ -185,10 +185,13 @@ class ChartInteractions(unittest.TestCase):
         rec = ex.records(e).set_index("row_id").loc[ex.default_record(e)]
         fig = dg.score_distribution(frame, float(rec.p))
         self.assertEqual(tuple(fig.layout.xaxis.range), (0, 100))
-        self.assertIn("model score (%)", fig.layout.xaxis.title.text.replace("<br>", " "))
+        self.assertIn("model score (%)", fig.layout.xaxis2.title.text)
         for trace, cls in zip(fig.data[:2], (0, 1)):
             self.assertAlmostEqual(sum(trace.y), 100)
             self.assertEqual(sum(np.asarray(trace.customdata)[:, 0]), int((frame.y_true == cls).sum()))
+        self.assertNotEqual(fig.data[0].yaxis, fig.data[1].yaxis)
+        self.assertEqual(tuple(fig.layout.yaxis.range), tuple(fig.layout.yaxis2.range))
+        self.assertEqual(tuple(fig.layout.xaxis2.range), (0, 100))
         self.assertTrue(any(abs(shape.x0-rec.p*100) < 1e-9 for shape in fig.layout.shapes))
 
     def test_outcome_board_preserves_counts_and_has_no_numeric_axis(self):
@@ -198,10 +201,26 @@ class ChartInteractions(unittest.TestCase):
         board = plots.decision_board(data)
         self.assertIn("77.8%", board)
         self.assertIn("52.6%", board)
-        self.assertIn("149,209 total", board)
+        self.assertIn("149,209 reports", board)
+        self.assertIn("165,834 / 213,140", board)
+        self.assertIn("165,834 / 315,043", board)
         self.assertIn("of actual severe", board)
         self.assertIn("of all model alerts", board)
         self.assertNotIn("xaxis", board)
+        self.assertNotIn("decision-track", board)
+        self.assertNotIn("width:", board)
+
+    def test_alert_counts_have_separate_zero_based_bars(self):
+        from model import cohorts as co, explain as ex, impact
+        e = ex.load_explain(ROOT/"data/ml_binary", self.baseline)
+        frame = co.load(ROOT, e)[0][ex.SHAP_MODEL].frame
+        data = co.grouped(frame.assign(_group=co.groups(frame, "Road_Type")))
+        fig = impact.count_plot(data, [("tp", "True severe flags", "#63d8cb"), ("fp", "False alarms", "#f3bf6a")])
+        self.assertEqual(fig.layout.barmode, "group")
+        self.assertEqual(fig.layout.xaxis.range[0], 0)
+        for trace, column in zip(fig.data, ("tp", "fp")):
+            np.testing.assert_array_equal(trace.x, data[column])
+            self.assertEqual(trace.textposition, "outside")
 
     def test_roc_click_inspects_only_the_roc_chart(self):
         from unittest.mock import patch

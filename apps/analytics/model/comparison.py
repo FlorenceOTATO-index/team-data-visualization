@@ -39,27 +39,23 @@ def performance(data):
 
 
 def decision_board(data):
-    """Directly labelled outcome proportions and workload, without decorative axes."""
+    """Independent rates and their exact denominators, without proportional tracks."""
     rows = []
     for r in data.itertuples():
-        def rate(value, title, remainder):
-            label = f"{value:.1%}"
+        def rate(numerator, denominator):
+            label = f"{numerator/denominator:.1%}" if denominator else "—"
             return (f"<div class='decision-value'>{label}</div>"
-                    f"<div class='decision-track' role='img' aria-label='{html.escape(title, quote=True)}' "
-                    f"title='{html.escape(title, quote=True)}' style='--remainder:{remainder}'>"
-                    f"<span style='width:{value*100:.4f}%'></span></div>")
-        found = rate(r.recall, f"{int(r.tp):,} found; {int(r.fn):,} missed out of {int(r.tp+r.fn):,} severe cases", "#fb929e")
-        correct = rate(r.precision, f"{int(r.tp):,} true severe; {int(r.fp):,} false alarms out of {int(r.tp+r.fp):,} alerts", "#f3bf6a")
+                    f"<div class='decision-note'>{int(numerator):,} / {int(denominator):,}</div>")
+        found = rate(r.tp, r.tp+r.fn)
+        correct = rate(r.tp, r.tp+r.fp)
         shown = html.escape(r.model).replace("HistGradientBoosting", "HistGradient<br>Boosting")
         rows.append(f"<tr><th scope='row' title='{html.escape(r.model, quote=True)}'>{shown}</th><td>{found}</td><td>{correct}</td>"
                     f"<td><div class='decision-value'>{r.alarms_per_10000:,.0f}</div>"
-                    f"<div class='decision-note'>{int(r.fp):,} total</div></td></tr>")
+                    f"<div class='decision-note'>{int(r.fp):,} reports</div></td></tr>")
     return ("<div class='decision-scroll'><table class='decision-board' aria-label='Model detection and alert outcomes'>"
             "<thead><tr><th>Model</th><th>Severe found<span>of actual severe</span></th>"
             "<th>Correct alerts<span>of all model alerts</span></th><th>False alarms<span>per 10,000 reports</span></th></tr></thead>"
-            "<tbody>" + "".join(rows) + "</tbody></table></div>"
-            "<div class='decision-legend'><span class='legend-correct'></span>Correct "
-            "<span class='legend-missed'></span>Missed severe <span class='legend-alarm'></span>False alarm</div>")
+            "<tbody>" + "".join(rows) + "</tbody></table></div>")
 
 
 def _curve_style(row):

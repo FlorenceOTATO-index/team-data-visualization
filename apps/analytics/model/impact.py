@@ -35,23 +35,24 @@ def rate_plot(data, metric, reference):
     return fig
 
 
-def count_plot(data, fields, stacked=False):
+def count_plot(data, fields):
     fig = go.Figure()
     for column, label, color in fields:
         fig.add_trace(go.Bar(x=data[column], y=data.group, orientation="h", name=label,
             marker=dict(color=color, cornerradius=2),
-            text=[f"{int(v):,}" if v or not stacked else "" for v in data[column]], textposition="inside" if stacked else "outside",
-            textfont=dict(size=16, color="#091321" if stacked else fg.INK), cliponaxis=False,
+            text=[f"{int(v):,}" for v in data[column]], textposition="outside",
+            textfont=dict(size=16, color=fg.INK), cliponaxis=False,
             customdata=data[["n", "severe", "alerts"]].to_numpy(),
             hovertemplate="<b>%{y}</b><br>"+label+": %{x:,}<br>%{customdata[0]:,} records"
                           "<br>%{customdata[1]:,} recorded severe; %{customdata[2]:,} flags<extra></extra>"))
     height = max(360, 120+55*len(data)) if len(fields) > 1 else max(320, 100+40*len(data))
     _base(fig, data.group, height)
-    high = float(data[[f[0] for f in fields]].sum(axis=1).max())
-    fig.update_xaxes(range=[0, max(1, high*1.2)], title="Flagged accident<br>reports" if stacked else "Missed severe<br>accidents (count)", tickformat=",.0f", nticks=4)
-    fig.update_layout(barmode="stack" if stacked else "group", bargap=.35, showlegend=stacked,
-                      margin=dict(t=55 if stacked else 25),
-                      uniformtext=dict(minsize=15, mode="hide" if stacked else "show"),
+    high = float(data[[f[0] for f in fields]].max().max())
+    multiple = len(fields) > 1
+    fig.update_xaxes(range=[0, max(1, high*1.2)], title="Accident reports (count)" if multiple else "Missed severe<br>accidents (count)", tickformat=",.0f", nticks=4)
+    fig.update_layout(barmode="group", bargap=.35, showlegend=multiple,
+                      margin=dict(t=55 if multiple else 25),
+                      uniformtext=dict(minsize=15, mode="show"),
                       legend=dict(orientation="h", traceorder="normal", x=0, xref="container", y=1, yref="container", yanchor="top", font_size=14))
     return fig
 
@@ -181,8 +182,8 @@ def render(root, explanation):
         left, right = st.columns(2)
         with left, st.container(border=True, key="tile-impact-flags"):
             st.markdown("### What does each group add to the review queue?")
-            _plot(count_plot(data, [("tp", "True severe flags", fg.ACCENT), ("fp", "False alarms", "#f3bf6a")], True), "impact_flags")
-            st.caption("Each stacked bar contains all reports flagged more severe: confirmed severe cases plus false alarms.")
+            _plot(count_plot(data, [("tp", "True severe flags", fg.ACCENT), ("fp", "False alarms", "#f3bf6a")]), "impact_flags")
+            st.caption("Separate bars compare confirmed severe flags and false alarms within each group. Their sum is the group's review queue; both bars share a zero-based count axis.")
         with right, st.container(border=True, key="tile-impact-precision"):
             st.markdown("### When this model flags a report, how often is it right?")
             if data.precision.notna().any():

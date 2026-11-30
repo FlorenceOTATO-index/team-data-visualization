@@ -2,6 +2,7 @@
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import streamlit as st
 
 from . import cohorts as co, explain as ex, figures as fg
@@ -35,30 +36,35 @@ def performance_map(data):
 
 
 def score_distribution(frame, score, threshold=.5):
-    """Each recorded class sums to 100%; the x-axis is an absolute 0–100% model score."""
+    """Separate actual-class panels share score bins, percentage scales and reference lines."""
     edges = np.linspace(0, 1, 21)
     centres = (edges[:-1]+edges[1:])*50
-    fig = go.Figure()
-    for actual, name, color in ((0, "Recorded less severe", "#85b9f4"), (1, "Recorded more severe", "#f3bf6a")):
+    classes = ((0, "Recorded less severe", "#85b9f4"), (1, "Recorded more severe", "#f3bf6a"))
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, shared_yaxes=True, vertical_spacing=.17,
+        subplot_titles=[f"{name} · n={int((frame.y_true == actual).sum()):,}" for actual, name, _ in classes])
+    high = 0
+    for row, (actual, name, color) in enumerate(classes, 1):
         sample = frame.loc[frame.y_true == actual, "p_more_severe"]
         if sample.empty:
             continue
         counts, _ = np.histogram(sample, edges)
-        fig.add_trace(go.Bar(x=centres, y=counts/len(sample)*100, width=4.8, opacity=.65,
+        shares = counts/len(sample)*100
+        high = max(high, float(shares.max()))
+        fig.add_trace(go.Bar(x=centres, y=shares, width=4.8,
             marker_color=color, name=name,
             customdata=np.c_[counts, edges[:-1]*100, edges[1:]*100],
             hovertemplate="Score %{customdata[1]:.0f}–%{customdata[2]:.0f}%<br>%{customdata[0]:,.0f} reports"
-                          "<br>%{y:.1f}% of this recorded class<extra></extra>"))
-    fg._style(fig, "", "", 380)
-    fig.update_layout(barmode="overlay", margin=dict(l=8, r=24, t=70, b=65), showlegend=True,
-                      legend=dict(orientation="h", x=0, xref="container", y=1, yref="container", yanchor="top", font_size=14))
-    fig.add_vline(x=threshold*100, line=dict(color=fg.REF, dash="dot", width=1.5))
-    fig.add_vline(x=score*100, line=dict(color=fg.INK, width=2.5))
-    for name, color, dash in ((f"Cutoff {threshold:.0%}", fg.REF, "dot"),
-                              (f"This record {score:.1%}", fg.INK, "solid")):
-        fig.add_trace(go.Scatter(x=[None], y=[None], mode="lines", line=dict(color=color, dash=dash), name=name))
-    fig.update_xaxes(title="More-severe model<br>score (%)", range=[0, 100], tickvals=[0, 50, 100], ticksuffix="%", tickangle=0)
-    fig.update_yaxes(title="Share within recorded<br>class (%)", rangemode="tozero", ticksuffix="%", showgrid=True, gridcolor=fg.GRID)
+                          "<br>%{y:.1f}% of this recorded class<extra></extra>"), row=row, col=1)
+    fg._style(fig, "", "", 440)
+    fig.update_layout(barmode="group", margin=dict(l=8, r=18, t=30, b=60))
+    fig.update_annotations(x=0, xanchor="left", font=dict(size=15, color=fg.INK))
+    for row in (1, 2):
+        fig.add_vline(x=threshold*100, line=dict(color=fg.REF, dash="dot", width=1.5), row=row, col=1)
+        fig.add_vline(x=score*100, line=dict(color=fg.INK, width=2.5), row=row, col=1)
+    fig.update_xaxes(range=[0, 100], tickvals=[0, 25, 50, 75, 100], ticksuffix="%", tickangle=0)
+    fig.update_xaxes(title="More-severe model score (%)", row=2, col=1)
+    fig.update_yaxes(title="Within class (%)", range=[0, max(5, np.ceil(high*1.1/5)*5)],
+                     ticksuffix="%", showgrid=True, gridcolor=fg.GRID, nticks=4)
     return fig
 
 
@@ -143,7 +149,7 @@ def individual(frame, explanation):
     with left, st.container(border=True, key="tile-record-scores"):
         st.markdown(f"### Nearby-score reports: {observed:.1%} were severe")
         _chart(score_distribution(frame, float(rec.p)), "record_score_distribution")
-        st.caption("Each recorded class is normalized to 100% so both distributions remain visible: 2,825 less-severe and 175 more-severe test reports. The white line marks this record; the dotted line is the classification cutoff.")
+        st.caption("Each class has its own panel and is normalized to 100%; both panels use identical axes and 5-point score bins. The white line marks this record; the dotted line is the 50% classification cutoff.")
     with right, st.container(border=True, key="tile-record-inputs"):
         st.markdown("### Inputs recorded for this accident")
         fields = [f for f in ("Road_Type", "Weather_Group", "State", "Sunrise_Sunset", "Start_Hour", "Visibility(mi)", "Temperature(F)", "Crossing", "Traffic_Signal") if f in frame]
