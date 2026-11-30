@@ -1,7 +1,6 @@
 """Evaluation and explanation views for the packaged analytics app."""
 from __future__ import annotations
 
-import hashlib
 import html
 import os
 from functools import partial
@@ -13,52 +12,30 @@ from . import chart_data as cd
 from . import explain as ex
 from . import figures as fg
 from . import finetune as ft
-from .data import FILES, FROM_FIT, METRICS, VALIDATION, BaselineRun, fingerprint, import_in_progress, load_run
+from . import comparison as compare
+from .data import FROM_FIT, VALIDATION, BaselineRun, fingerprint, load_run
 
-SPLIT, METRIC, MODELS, MODEL, VIEW = "split", "metric", "models", "model", "view"
+SPLIT, MODELS = "split", "models"
 FEATURE, RECORD = "feature", "record"
-CHART_HEIGHT = 430
-TUNING_HEIGHT = 400
-EXPLAIN_HEIGHT = 400
+TUNING_HEIGHT = 470
+EXPLAIN_HEIGHT = 480
 
 STYLE = """<style>
-.block-container{padding-top:2rem;padding-bottom:2.5rem;max-width:1600px}
+.block-container{padding-top:2rem;padding-bottom:2.5rem;max-width:1700px}
 [data-testid="stHorizontalBlock"]{flex-wrap:wrap;row-gap:1rem}
 [data-testid="stColumn"]{min-width:0}
-@media(max-width:800px){[data-testid="stColumn"]{flex:1 1 100%;width:100%}}
-.dash-head{display:flex;justify-content:space-between;align-items:flex-end;gap:.5rem 2rem;flex-wrap:wrap}
-.dash-title{font-size:1.65rem;font-weight:650;color:#edf3fb;line-height:1.3;margin:0}
-.dash-sub{font-size:.95rem;color:#adc0d7;margin:.15rem 0 0}
-.dash-status{font-size:.86rem;color:#adc0d7;white-space:nowrap;padding-bottom:.15rem}
-.dash-status b{color:#edf3fb;font-weight:600}
-.dash-dot{display:inline-block;width:.55rem;height:.55rem;border-radius:50%;margin-right:.4rem}
-.dash-focus{display:flex;align-items:center;gap:.35rem .7rem;flex-wrap:wrap;min-height:2.5rem}
-.dash-focus .where{font-size:.92rem;color:#adc0d7}
-.dash-context{font-size:.92rem;color:#adc0d7;margin:.1rem 0 .1rem}
-.st-key-model [data-baseweb="select"]>div{font-size:1.1rem;font-weight:650}
-.dash-chip{font-size:.76rem;font-weight:600;color:#edf3fb;border:1px solid #2a3c55;border-radius:999px;
-  padding:.05rem .55rem;background:#111f35}
-[class*="st-key-tile-"],[data-testid="stMetric"],[data-testid="stExpander"] details{background:#111f35}
-[data-testid="stMetric"]{padding:.55rem .9rem}
-[data-testid="stMetricLabel"] p{font-size:.86rem;color:#adc0d7}
-[data-testid="stMetricValue"]{font-size:1.6rem;font-weight:600;color:#edf3fb}
-.dash-tile-title{font-size:15px;font-weight:650;color:#edf3fb;line-height:1.35;margin:0}
-.dash-tile-sub{font-size:12.5px;color:#adc0d7;margin:.15rem 0 .4rem}
-.dash-tile-head{min-height:2.7em;margin-bottom:.2rem}
-.dash-empty{color:#adc0d7;font-size:.92rem;margin:.2rem 0 .4rem}
-.dash-findings{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.5rem 1.75rem;
-  margin:.1rem 0 .35rem;padding:.2rem 0 .75rem;border-bottom:1px solid #2a3c55}
-@media (max-width:1100px){.dash-findings{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:560px){.dash-findings{grid-template-columns:minmax(0,1fr)}}
-.dash-find .lead{font-size:1.3rem;font-weight:650;color:#edf3fb;font-variant-numeric:tabular-nums;line-height:1.25}
-.dash-find .txt{font-size:.86rem;color:#adc0d7;line-height:1.35;margin-top:.1rem}
-.dash-key{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;font-size:.8rem;color:#adc0d7;margin:-.35rem 0 .2rem}
-.dash-key span{display:inline-flex;align-items:center;gap:.4rem;white-space:nowrap}
-
-.st-key-models div:has(> [data-testid="stMultiSelectTagsContainer"]){max-height:none}
+@media(max-width:850px){[data-testid="stColumn"]{flex:1 1 100%;width:100%}}
+[class*="st-key-tile-"],[data-testid="stExpander"] details{background:#111f35}
+.dash-context{font-size:1rem;color:#adc0d7;margin:.2rem 0 .6rem;line-height:1.5}
+.dash-tile-title{font-size:19px;font-weight:650;color:#edf3fb;line-height:1.4;margin:0}
+.dash-tile-sub{font-size:16px;color:#adc0d7;margin:.4rem 0 .7rem;line-height:1.5}
+.dash-tile-head{min-height:2.5em;margin-bottom:.35rem}
+.dash-empty{color:#adc0d7;font-size:1rem;margin:.3rem 0 .6rem}
+.eval-cohort{font-size:18px;color:#edf3fb;margin:.8rem 0 .35rem;line-height:1.5}
+.eval-cohort span{color:#adc0d7;margin-left:.6rem}
 @media(max-width:700px){
-:is(.st-key-tile-ranking,.st-key-tile-importance,.st-key-tile-dependence) [data-testid="stElementContainer"]:has(.stPlotlyChart){overflow-x:auto}
-:is(.st-key-tile-ranking,.st-key-tile-importance,.st-key-tile-dependence) [data-testid="stFullScreenFrame"]:has(.stPlotlyChart){min-width:600px}
+:is(.st-key-tile-importance,.st-key-tile-dependence) [data-testid="stElementContainer"]:has(.stPlotlyChart){overflow-x:auto}
+:is(.st-key-tile-importance,.st-key-tile-dependence) [data-testid="stFullScreenFrame"]:has(.stPlotlyChart){min-width:620px}
 }
 </style>"""
 
@@ -84,7 +61,7 @@ into scores with a softmax; its log loss and expected-label RMSE come from those
 
 
 # ----------------------------------------------------------------------------
-# Paths, cached loading and the change watcher
+# Paths and cached loading
 # ----------------------------------------------------------------------------
 def bundle_dir(root: Path) -> Path:
     return Path(os.environ.get("DATA230_BINARY_DIR", root / "data" / "ml_binary"))
@@ -138,7 +115,7 @@ def _rel(p: Path, root: Path) -> str:
         return str(p)
 
 
-def _on_select(key: str, models: list, by: str, target: str = MODEL, curves: tuple | None = None) -> None:
+def _on_select(key: str, models: list, by: str, target: str = FEATURE, curves: tuple | None = None) -> None:
     """Chart click -> ``st.session_state[target]`` (the chosen model, or the chosen feature). ``by`` = 'point' (a point
     per option, in ``models`` order) or 'curve' (a trace per option); ``None`` marks a mark that is no option, such as
     the chance line. With ``curves``, clicks on other traces are ignored."""
@@ -157,7 +134,7 @@ def _on_select(key: str, models: list, by: str, target: str = MODEL, curves: tup
     st.session_state[target] = models[i]
 
 
-def chart(fig, key: str, models: list | None = None, by: str = "point", name: str = "", target: str = MODEL,
+def chart(fig, key: str, models: list | None = None, by: str = "point", name: str = "", target: str = FEATURE,
           curves: tuple | None = None) -> None:
     """A Plotly chart; with ``models`` a click on a mark chooses that option (a model, or with ``target=FEATURE`` a
     feature) across the page. ``name`` is stored in the figure's ``layout.meta`` (it identifies the chart in tests;
@@ -181,34 +158,6 @@ def tile_head(takeaway: str) -> None:
                 unsafe_allow_html=True)
 
 
-def _swatch(kind: str) -> str:
-    c, o = fg.ACCENT, fg.OTHER_LINE
-    body = {
-        "chosen": f"<rect x='1' y='2' width='20' height='8' rx='2' fill='{c}'/>",
-        "other": f"<rect x='1' y='2' width='20' height='8' rx='2' fill='{fg.OTHER}'/>",
-        "tree": f"<line x1='1' y1='6' x2='25' y2='6' stroke='{o}' stroke-width='2'/><circle cx='13' cy='6' r='3.5' fill='{o}'/>",
-        "linear": f"<line x1='1' y1='6' x2='25' y2='6' stroke='{o}' stroke-width='2' stroke-dasharray='5 3'/>"
-                  f"<path d='M13 1.5 17.5 6 13 10.5 8.5 6Z' fill='{o}'/>",
-        "refit": f"<line x1='1' y1='6' x2='25' y2='6' stroke='{o}' stroke-width='2' stroke-dasharray='1.5 2.5'/>"
-                 f"<circle cx='13' cy='6' r='3.5' fill='#111f35' stroke='{o}' stroke-width='1.6'/>",
-    }[kind]
-    return f"<svg width='26' height='12' viewBox='0 0 26 12' aria-hidden='true'>{body}</svg>"
-
-
-def colour_key(split: str) -> str:
-    """One key for every chart on the page."""
-    items = [("chosen", "Focus model"), ("other", "Other models"), ("tree", "Tree ensemble"), ("linear", "Linear model")]
-    if split == FROM_FIT:
-        items.append(("refit", "Refit on fit + validation (hatched bar)"))
-    return "<div class='dash-key'>" + "".join(f"<span>{_swatch(k)}{t}</span>" for k, t in items) + "</div>"
-
-
-def key_findings(run: BaselineRun) -> None:
-    st.markdown("<div class='dash-findings'>" + "".join(
-        f"<div class='dash-find'><div class='lead'>{html.escape(f['lead'])}</div><div class='txt'>{html.escape(f['text'])}</div>"
-        "</div>" for f in cd.findings(run)) + "</div>", unsafe_allow_html=True)
-
-
 # ----------------------------------------------------------------------------
 # Sections
 # ----------------------------------------------------------------------------
@@ -222,109 +171,6 @@ def _sync_models(run: BaselineRun, split: str, options: list[str]) -> None:
         elif any(e not in options for e in cur):
             st.session_state[MODELS] = [e for e in cur if e in options]
     st.session_state["_models_split"] = split
-
-
-def filters(run: BaselineRun) -> tuple[str, str, list[str]]:
-    with st.container(horizontal=True, gap="medium", vertical_alignment="bottom"):
-        split = st.segmented_control("Evaluated on", [VALIDATION, FROM_FIT], format_func=cd.SPLIT_NAMES.get, key=SPLIT,
-                                     default=None if SPLIT in st.session_state else VALIDATION, required=True, bind="query-params") or VALIDATION
-        metric = st.selectbox("Ranked by", list(METRICS), format_func=lambda m: METRICS[m]["label"], key=METRIC,
-                              bind="query-params", width=220)
-    options = cd.entries(run, split)
-    _sync_models(run, split, options)
-    default = {} if MODELS in st.session_state else {"default": options}
-    chosen = st.multiselect("Models", options, key=MODELS, select_all=True, bind="query-params", wrap=True,
-                            placeholder="Choose models to compare", **default)
-    st.markdown(colour_key(split), unsafe_allow_html=True)
-    return split, metric, [e for e in options if e in (chosen or [])]
-
-
-def default_focus(run: BaselineRun, split: str, metric: str, models: list[str]) -> str:
-    """The pipeline's pick when it is among ``models``, else the best of them on the ranking metric."""
-    if run.pipeline_pick in models:
-        return run.pipeline_pick
-    return cd.only(cd.ranking(run, split, metric), models)["model"].iloc[0]
-
-
-def focus_bar(run: BaselineRun, split: str, metric: str, models: list[str]) -> str:
-    """The focus model (a select box; a click on a chart sets it too), its split and the selection-rule chips."""
-    current = st.session_state.get(MODEL, st.query_params.get(MODEL))
-    if current not in models:
-        st.session_state[MODEL] = default_focus(run, split, metric, models)
-    with st.container(horizontal=True, gap="small", vertical_alignment="center"):
-        entry = st.selectbox("Focus model", models, key=MODEL, bind="query-params", label_visibility="collapsed",
-                             width=280)
-        model, _ = cd.source(run, split, entry)
-        chips = []
-        if model == run.pipeline_pick:
-            chips.append("<span class='dash-chip' title='Highest validation macro-F1; refit and tested by the pipeline'>"
-                         "Pipeline rule pick</span>")
-        if model == run.benchmark_pick:
-            chips.append("<span class='dash-chip' title='Highest weighted validation score in the team benchmark'>"
-                         "Team benchmark pick</span>")
-        where = cd.split_title(split, run) + (" · refit on fit + validation" if cd.is_refit(run, entry) else "")
-        st.markdown(f"<div class='dash-focus'><span class='where'>{where}</span>{''.join(chips)}</div>",
-                    unsafe_allow_html=True)
-    return entry
-
-
-def score_tiles(run: BaselineRun, split: str, entry: str) -> None:
-    file = FILES["selected"] if cd.is_refit(run, entry) else FILES["validation" if split == VALIDATION else "chronological"]
-    cm = cd.confusion_matrix(run, split, entry)
-    with st.container(horizontal=True, gap="small"):
-        for k in cd.kpis(run, split, entry):
-            if k["source"] == "file":
-                tip = f"{k['label']} = {k['value']:.6f} ({file})."
-            else:
-                m = cm.to_numpy()
-                num, den = (m[1, 1], m[1].sum()) if k["column"] == "recall" else (m[1, 1], m[:, 1].sum())
-                stored = cd.is_refit(run, entry)
-                tip = (f"{num:,} / {den:,} = {k['value']:.6f}, from the "
-                       + ("stored confusion matrix." if stored else "confusion matrix rebuilt from accuracy and "
-                          "balanced accuracy (see About the data)."))
-            st.metric(k["label"], f"{k['value']:.3f}", border=True, width="stretch", help=tip)
-
-
-def charts(run: BaselineRun, split: str, metric: str, models: list[str], entry: str) -> None:
-    info = METRICS[metric]
-    label = info["label"]
-    axis = f"{label} ({'higher' if info['higher'] else 'lower'} is better)"
-    shown = hashlib.md5("|".join(models).encode()).hexdigest()[:8]  # a new model set starts a fresh chart selection
-    c1, c2 = st.columns([1, 2], gap="medium")
-    with c1, tile("confusion"):
-        cm = cd.confusion_matrix(run, split, entry)
-        if cm is None:
-            tile_head(f"No verified confusion matrix for {entry}")
-            st.info("See the warning under About the data.")
-        else:
-            tile_head(cd.confusion_takeaway(entry, cm))
-            chart(fg.fig_confusion(cm, cd.confusion_shares(cm), "", "", height=CHART_HEIGHT), f"cm_{split}_{entry}",
-                  name="confusion")
-    with c2, tile("ranking"):
-        d = cd.scorecard(run, split, metric, models)
-        tile_head(cd.ranking_takeaway(d, metric))
-        fig = fg.fig_scorecard(d, label if info["higher"] else f"{label} (lower is better)", cd.metric_axis_max(run, metric),
-                               entry, height=CHART_HEIGHT)
-        chart(fig, f"rank_{split}_{metric}_{entry}_{shown}", list(d["model"]), by="point", name="ranking")
-    c3, c4 = st.columns(2, gap="medium")
-    with c3, tile("roc"):
-        aucs = cd.only(cd.roc_auc_table(run, split), models)
-        tile_head(cd.roc_takeaway(aucs))
-        chart(fg.fig_roc(cd.only(cd.roc_curves(run, split), models), aucs, "", "", entry, height=CHART_HEIGHT),
-              f"roc_{split}_{entry}_{shown}", name="roc")
-    with c4, tile("cost"):
-        d = cd.only(cd.cost_points(run, split, metric), models)  # the candidates; the refit was fitted on more rows
-        if d.empty:
-            tile_head("Fit time")
-            st.markdown("<div class='dash-empty'>The refit has no point here: it was fitted on more rows (fit + "
-                        "validation), so its fit time is not comparable.</div>", unsafe_allow_html=True)
-        else:
-            tile_head(cd.cost_takeaway(d, metric))
-            # With the refit as focus no point matches it, so all stay grey (blue would read as "focus").
-            fig = fg.fig_cost(d, "", "", axis, info["bounded"], entry, height=CHART_HEIGHT)
-            chart(fig, f"cost_{split}_{metric}_{entry}_{shown}", list(d["model"]), by="curve", name="cost")
-            if cd.is_refit(run, entry):
-                st.caption("The refit is not on this chart: it was fitted on more rows.")
 
 
 def _choice(key: str, options: list[str], default: str, fmt=str) -> str:
@@ -421,17 +267,18 @@ def tuning_view(run: BaselineRun, root: Path) -> None:
                     "not the baseline Random Forest</div>", unsafe_allow_html=True)
         for w in t.warnings:
             st.warning(w)
-        b1, b2 = st.columns(2, gap="medium")
         big, share, severe = ft.always_one_class(t)
-        with b1:
-            ref = ("Accuracy", share, f"All {big.lower()}<br>{share:.3f}")
-            chart(fg.fig_tuning(ft.tuning_bars(t), "Scores", "", ft.VARIANT_NAMES, height=TUNING_HEIGHT, reference=ref),
-                  "tuning_bars", name="tuning_scores")
-        with b2:
-            pairs = [(ft.VARIANT_NAMES[v], cm, cd.confusion_shares(cm)) for v in ft.VARIANTS
-                     for cm in [ft.labelled_matrix(t, v)]]
-            chart(fg.fig_confusion_pair(pairs, "Confusion matrices", "", height=TUNING_HEIGHT), "tuning_matrices",
-                  name="tuning_matrices")
+        ref = ("Accuracy", share, f"All {big.lower()}<br>{share:.3f}")
+        chart(fg.fig_tuning(ft.tuning_bars(t), "Scores", "", ft.VARIANT_NAMES, height=TUNING_HEIGHT, reference=ref),
+              "tuning_bars", name="tuning_scores")
+        st.caption("Confusion matrices: top number = share of the actual class; bottom number = accident count. The same 0–100% scale is used in both.")
+        columns = st.columns(2, gap="large")
+        for column, variant in zip(columns, ft.VARIANTS):
+            with column:
+                st.markdown(f"**{ft.VARIANT_NAMES[variant]}**")
+                matrix = ft.labelled_matrix(t, variant)
+                chart(fg.fig_confusion(matrix, cd.confusion_shares(matrix), "", "", height=440),
+                      f"tuning_matrix_{variant}", name=f"tuning_confusion_{variant}")
         above = all(share > float(t.metrics[v]["accuracy"]) for v in ft.VARIANTS)
         st.caption(f"Every prediction uses threshold 0.5 and only {severe:.1%} of the test accidents are more severe, so "
                    f"calling them all {big.lower()} already scores accuracy {share:.3f} (dotted line)"
@@ -452,49 +299,6 @@ def tuning_view(run: BaselineRun, root: Path) -> None:
                     + "\n".join(f"- {x}" for x in t.checks))
 
 
-def about(run: BaselineRun, root: Path) -> None:
-    src, s = run.run.get("source") or {}, run.summary
-    weights = ", ".join(f"{r.metric} {r.weight:g}" for r in cd.benchmark_weights(run).itertuples())
-    bench = cd.benchmark_scores(run)
-    scores = ", ".join(f"{r.model} {r.value:.3f}" for r in bench.itertuples())
-    c = run.counts
-    sizes = run.class_sizes
-    rebuilt = (f"validation {sizes[VALIDATION][1]:,} more / {sizes[VALIDATION][0]:,} less severe; chronological test "
-               f"{sizes[FROM_FIT][1]:,} / {sizes[FROM_FIT][0]:,}") if sizes else ""
-    with st.expander("About the data, the selection rules and the metrics"):
-        st.markdown(
-            f"**Data.** Bundle `{_rel(run.root, root)}`, imported {run.run.get('created_utc', 'at an unrecorded time')} from "
-            f"`{src.get('repository', '')}` branch `{src.get('branch', '')}` @ `{str(src.get('commit', ''))[:7]}`. "
-            f"Seed {s.get('seed')}, {s.get('feature_count')} onset-only features ({s.get('leakage_control', '')}). "
-            f"The six candidates are trained on the fit split ({c['fit_sample']:,} rows) and compared on the validation "
-            f"split ({c['validation_sample']:,}); both are a random split, stratified by Severity, of the rows before the "
-            f"chronological boundary. The selected model is then refit on fit + validation ({c['development_sample']:,}) "
-            f"and scored once on the chronological test ({c['chronological_test_sample']:,} rows); that refit is the "
-            f"*(refit)* entry. The chronological test numbers of the six candidates come from the fit-split models.\n\n"
-            f"**Selection rules.** Two rules exist, and the dashboard keeps them apart. The pipeline rule refits the model "
-            f"with the highest validation macro-F1 (`{FILES['summary']}`, `selected_model` = {run.pipeline_pick}). "
-            f"The team benchmark ranks the models by a weighted validation score (`{FILES['decision']}`, pick = "
-            f"{run.benchmark_pick}): each weighted metric is scaled across the six models (best = 1, worst = 0) and "
-            f"summed with the weights {weights}. Scores: {scores}. The score is relative to these six models.\n\n"
-            f"**Confusion matrices.** The pipeline stores one matrix, for the refit model (`{FILES['confusion']}`). For "
-            f"the other entries the loader rebuilds the four counts from the metrics file: with two classes, accuracy, "
-            f"balanced accuracy and the two class sizes fix them exactly. The class sizes ({rebuilt}) are the only ones "
-            f"at which every model's scores are whole record counts and every stored ROC point is a whole count; the test "
-            f"sizes equal the classification report's support. Each rebuilt matrix reproduces its file's macro-F1 and "
-            f"weighted F1, and the method reproduces the stored refit matrix exactly. If a check fails, no rebuilt "
-            f"matrix is shown.\n\n"
-            f"**Charts.** Values come straight from `data/ml_binary/ml_baseline/`; hover a bar or a point for its value "
-            f"to six decimals. ROC curves are drawn from the stored points in `{FILES['roc']}` (thinned by the importer "
-            f"to at most {(run.run.get('roc_thinning') or {}).get('max_points_per_curve', 400)} points per curve); the "
-            f"legend shows the ROC-AUC from the metrics files. The fit-time chart shows the six candidates only: the "
-            f"refit was fitted on the larger development split. Feature importance and SHAP are on the Random "
-            f"Forest tab.")
-        st.markdown("**Metrics**" + GLOSSARY)
-        st.markdown(f"**Data checks ({len(run.checks)} passed)**\n" + "\n".join(f"- {x}" for x in run.checks))
-        for w in run.warnings:
-            st.warning(w)
-
-
 def unavailable(run: BaselineRun, root: Path) -> None:
     st.error(f"The model bundle in `{_rel(run.root, root)}` is unavailable or failed validation.")
     for message in run.errors:
@@ -502,13 +306,140 @@ def unavailable(run: BaselineRun, root: Path) -> None:
     st.caption("Restore the complete bundle, then use Reload results.")
 
 
+def _model_key(model: str) -> str:
+    return f"_checked_{model}"
+
+
+def _save_models(models: list[str]) -> None:
+    st.session_state[MODELS] = models
+    st.query_params[MODELS] = models or [""]
+
+
+def _models_changed(options: list[str]) -> None:
+    chosen = [model for model in options if st.session_state[_model_key(model)]]
+    _save_models(chosen)
+
+
+def _all_models_changed(options: list[str]) -> None:
+    _save_models(list(options) if st.session_state["_models_all"] else [])
+
+
+def filters(run: BaselineRun) -> tuple[str, list[str]]:
+    with st.container(border=True):
+        cohort, choices = st.columns([1, 2], gap="large", vertical_alignment="bottom")
+        with cohort:
+            split = st.segmented_control("Evaluation data", [VALIDATION, FROM_FIT],
+                format_func=cd.SPLIT_NAMES.get, key=SPLIT,
+                default=None if SPLIT in st.session_state else VALIDATION, required=True, bind="query-params") or VALIDATION
+        options = cd.entries(run, split)
+        if MODELS not in st.session_state:
+            values = st.query_params.get_all(MODELS) if MODELS in st.query_params else options
+            st.session_state[MODELS] = [model for model in options if model in values]
+        _sync_models(run, split, options)
+        chosen = [model for model in options if model in st.session_state[MODELS]]
+        st.session_state["_models_all"] = len(chosen) == len(options)
+        for model in options:
+            st.session_state[_model_key(model)] = model in chosen
+        with choices:
+            st.markdown("**Models to compare**")
+            with st.popover(f"{len(chosen)} model{'s' if len(chosen) != 1 else ''} selected", key="models-menu", width="stretch"):
+                st.checkbox("Select all models", key="_models_all", on_change=_all_models_changed, args=(options,))
+                st.markdown("<hr style='margin:0;border-color:#2a3c55'>", unsafe_allow_html=True)
+                for model in options:
+                    st.checkbox(model, key=_model_key(model), on_change=_models_changed, args=(options,))
+    return split, chosen
+
+
 def baseline_view(run: BaselineRun, root: Path) -> None:
-    key_findings(run)
-    split, metric, models = filters(run)
-    if not models:
-        st.info("Choose at least one model to compare.")
+    split, models = filters(run)
+    less, more = run.class_sizes[split]
+    total = less + more
+    label = "Validation data" if split == VALIDATION else "Future-period test data"
+    st.markdown(f"<div class='eval-cohort'><b>{label}</b><span>{total:,} accidents · {more:,} more severe ({more/total:.1%})</span></div>",
+                unsafe_allow_html=True)
+    if split == VALIDATION:
+        st.caption("Used to compare candidate models before selecting a final model. The future-period test is shown separately.")
     else:
-        entry = focus_bar(run, split, metric, models)
-        score_tiles(run, split, entry)
-        charts(run, split, metric, models, entry)
+        boundary = run.cleaning.get("holdout_start", "the chronological boundary")
+        st.caption(f"Unseen accidents from {boundary}. These results were not used to choose the model. A refit uses fit + validation rows; candidates use the fit rows only.")
+    st.caption(f"Predicting every accident as less severe would already give {less/total:.1%} accuracy. Compare class-balanced scores and the missed-severe/false-alarm trade-off instead of accuracy alone.")
+    if not models:
+        st.info("Check at least one model in Models to compare.")
+        return
+    data = cd.comparison(run, split, models)
+    left, right = st.columns(2, gap="medium")
+    with left, tile("performance"):
+        tile_head("Compare model performance")
+        st.caption("Class-balanced scores and ranking quality · higher is better")
+        chart(compare.performance(data), f"performance_{split}", name="performance")
+    with right, tile("errors"):
+        tile_head("Compare missed severe accidents and false alarms")
+        st.caption("Both use the same denominator: 10,000 evaluated accidents · lower is better")
+        if {"missed_per_10000", "alarms_per_10000"}.issubset(data.columns):
+            chart(compare.errors(data.dropna(subset=["missed_per_10000", "alarms_per_10000"])), f"errors_{split}", name="errors")
+        else:
+            st.info("Verified confusion counts are not available.")
+    left, right = st.columns(2, gap="medium")
+    with left, tile("roc"):
+        tile_head("ROC curves across score thresholds")
+        st.caption("Compare ranking quality independently of the displayed hard-label predictions. The diagonal represents chance.")
+        chart(compare.roc(cd.roc_curves(run, split, models), cd.roc_auc_table(run, split, models)),
+              f"roc_{split}", name="roc")
+    with right, tile("cost"):
+        tile_head("Training time and macro-F1")
+        st.caption("One observed fit per candidate · fitting time is not a controlled speed benchmark")
+        candidates = data[~data.refit]
+        if candidates.empty:
+            st.info("The refit uses more training rows, so its fitting time is excluded from this comparison.")
+        else:
+            chart(compare.cost(candidates), f"cost_{split}", name="cost")
+        if data.refit.any():
+            st.caption("The refit is excluded here because it was trained on the larger development set.")
+    st.markdown("### Confusion matrices")
+    st.caption("Rows = actual class; columns = predicted class. Top number = share of the actual class; bottom number = accident count. Every matrix uses the same 0–100% color scale.")
+    ordered = list(data.model)
+    for start in range(0, len(ordered), 2):
+        row = ordered[start:start+2]
+        columns = st.columns(len(row), gap="medium")
+        for column, model in zip(columns, row):
+            with column, tile(f"confusion-{model}"):
+                tile_head(model)
+                matrix = cd.confusion_matrix(run, split, model)
+                if matrix is None:
+                    st.info("No verified confusion matrix is available for this model.")
+                else:
+                    chart(fg.fig_confusion(matrix, cd.confusion_shares(matrix), "", "", height=440),
+                          f"cm_{split}_{model}", name="confusion")
+    with st.expander("Metrics and counts for the checked models"):
+        columns = ["model", "macro_f1", "balanced_accuracy", "roc_auc_more_severe_3_4", "accuracy", "recall", "precision", "tp", "fn", "fp", "tn"]
+        st.dataframe(data[[c for c in columns if c in data]], hide_index=True, width="stretch")
+        st.download_button("Download selected results", data.to_csv(index=False), "selected_model_results.csv", "text/csv")
     about(run, root)
+
+
+def about(run: BaselineRun, root: Path) -> None:
+    counts = run.counts
+    with st.expander("Data sources, evaluation design and metric definitions"):
+        st.markdown(
+            f"**Evaluation design.** Six candidates were fitted on {counts['fit_sample']:,} earlier records. "
+            f"Validation contains {counts['validation_sample']:,} separate records from a stratified random split "
+            f"of the pre-boundary data. Validation macro-F1 selected {run.pipeline_pick}, which was refitted on "
+            f"{counts['development_sample']:,} development records. The future-period test contains "
+            f"{counts['chronological_test_sample']:,} records and was not used for selection. Candidate test results "
+            "come from the fit-only models; the refit is labeled separately.\n\n"
+            "**Error counts.** A missed severe accident is an actual more-severe record labeled less severe. "
+            "A false alarm is an actual less-severe record labeled more severe. The grouped error chart divides each "
+            "count by the entire evaluation cohort and scales to 10,000 reports. This is a report-based workload comparison, "
+            "not population accident risk. Confusion-matrix percentages use each actual class as their denominator.\n\n"
+            "**Verified matrices.** The refit's confusion matrix is stored. Candidate matrices are reconstructed "
+            "from the stored accuracy, balanced accuracy and class supports, then verified against the remaining "
+            "metrics and ROC counts. An inconsistent matrix is not plotted.\n\n"
+            "**Saved results.** ROC curves use the stored display points; AUCs shown on hover come from the metrics files. "
+            "Individual prediction scores are not included for every model, so this page does not simulate new "
+            "thresholds, calibration or precision–recall curves. Training times are individual observed fits. "
+            "A refit trained on more rows is excluded from the cost comparison.\n\n"
+            f"Source: `{_rel(run.root, root)}` · team commit `{run.run.get('source', {}).get('commit', '')[:7]}`.")
+        st.markdown(GLOSSARY)
+        st.markdown(f"**Result checks: {len(run.checks)} passed**\n" + "\n".join(f"- {x}" for x in run.checks))
+        for warning in run.warnings:
+            st.warning(warning)

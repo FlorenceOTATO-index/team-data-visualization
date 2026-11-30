@@ -117,41 +117,94 @@ class Results(unittest.TestCase):
                     runner.compare_results(result, changed, name)
 
 
+class ModelComparisons(unittest.TestCase):
+    def test_error_rates_use_the_whole_evaluation_cohort(self):
+        from model import chart_data as cd
+        from model.data import VALIDATION
+        run = load_run(ROOT/"data/ml_binary", ROOT/"data/processed/cleaning_log.json")
+        row = cd.comparison(run, VALIDATION, ["Random Forest"]).iloc[0]
+        self.assertEqual((row.tn, row.fp, row.fn, row.tp), (574989, 149209, 47306, 165834))
+        self.assertEqual(row.n, 937338)
+        self.assertAlmostEqual(row.missed_per_10000, 47306/937338*10000)
+        self.assertAlmostEqual(row.alarms_per_10000, 149209/937338*10000)
+
+    def test_grouped_metrics_and_counts_are_consistent(self):
+        from model import chart_data as cd, comparison as plots
+        from model.data import VALIDATION, FROM_FIT
+        run = load_run(ROOT/"data/ml_binary", ROOT/"data/processed/cleaning_log.json")
+        for split in (VALIDATION, FROM_FIT):
+            models = cd.entries(run, split)
+            data = cd.comparison(run, split, models)
+            np.testing.assert_allclose((data.tp+data.tn)/data.n, data.accuracy)
+            np.testing.assert_allclose(data.fn/data.n*10000, data.missed_per_10000)
+            np.testing.assert_allclose(data.fp/data.n*10000, data.alarms_per_10000)
+            self.assertEqual(set(data.model), set(models))
+            figure = plots.performance(data)
+            for trace, (column, _, _) in zip(figure.data, plots.METRICS):
+                self.assertEqual(list(trace.y), list(data.model))
+                np.testing.assert_allclose(trace.x, data[column])
+
+
 class Navigation(unittest.TestCase):
-    def test_pages_filters_and_empty_support(self):
+    @staticmethod
+    def choose(app, models):
+        app.checkbox(key="_models_all").check().run()
+        app.checkbox(key="_models_all").uncheck().run()
+        for model in models:
+            next(widget for widget in app.checkbox if widget.label == model).check().run()
+
+    @staticmethod
+    def charts(app):
+        return [json.loads(element.proto.spec) for element in app.get("plotly_chart")]
+
+    def test_one_model_selector_really_filters_every_chart(self):
         from streamlit.testing.v1 import AppTest
         at = AppTest.from_file(str(ROOT/"app.py")).run(timeout=30)
         self.assertFalse(at.exception)
-        self.assertEqual(len(at.get("plotly_chart")), 4)
-        at.button_group(key="r_view").set_value("Linked EDA").run()
-        at.multiselect(key="r_states").set_value(["CA"]).run()
-        at.multiselect(key="r_weather").set_value(["Rain"]).run()
+        self.assertEqual(len(at.multiselect), 0)
+        self.assertEqual({widget.label for widget in at.checkbox}, {"Select all models", "Random Forest", "XGBoost", "HistGradientBoosting", "Logistic Regression", "Support Vector Machine", "SGDClassifier"})
+        self.assertEqual(len(at.selectbox), 0)
+        self.assertEqual(len(at.get("plotly_chart")), 10)
+        chosen = ["Random Forest", "XGBoost"]
+        self.choose(at, chosen)
         self.assertFalse(at.exception)
-        cube = ad.load(ROOT/"data/rapids")["eda_dashboard_cube"]
-        selected = ad.cohort(cube, ["CA"], ["Rain"], (0, 23))
-        self.assertEqual(at.metric[0].value, f"{int(selected.n.sum()):,}")
         self.assertEqual(len(at.get("plotly_chart")), 6)
-        at.button_group(key="workspace").set_value("Model evaluation").run()
-        self.assertFalse(at.exception)
-        self.assertEqual(len(at.get("plotly_chart")), 4)
-        at.selectbox(key="metric").set_value("balanced_accuracy").run()
+        specs = self.charts(at)
+        by_name = {s["layout"]["meta"]["chart"]: s for s in specs}
+        for name in ("performance", "errors"):
+            for trace in by_name[name]["data"]:
+                self.assertEqual(set(trace["y"]), set(chosen))
+        self.assertEqual(len(by_name["roc"]["data"]), 3)
+        self.assertEqual({trace["name"] for trace in by_name["cost"]["data"]}, set(chosen))
+        visible = " ".join(element.value for element in at.markdown)
+        for removed in ("Pipeline rule pick", "Team benchmark pick", "EVIDENCE TO DECISIONS", "RAPIDS & EDA"):
+            self.assertNotIn(removed, visible)
+
+    def test_navigation_cohorts_and_empty_selection(self):
+        from streamlit.testing.v1 import AppTest
+        from model.data import FROM_FIT, VALIDATION
+        at = AppTest.from_file(str(ROOT/"app.py")).run(timeout=30)
+        self.choose(at, ["Random Forest", "XGBoost"])
         at.button_group(key="workspace").set_value("RF explanations").run()
         self.assertFalse(at.exception)
         self.assertEqual(len(at.get("plotly_chart")), 3)
         at.button_group(key="workspace").set_value("RF fine-tuning").run()
         self.assertFalse(at.exception)
-        self.assertEqual(len(at.get("plotly_chart")), 2)
+        self.assertEqual(len(at.get("plotly_chart")), 3)
         at.button_group(key="workspace").set_value("Model evaluation").run()
-        self.assertEqual(at.selectbox(key="metric").value, "balanced_accuracy")
-        at.button_group(key="workspace").set_value("RAPIDS & EDA").run()
-        self.assertEqual(at.multiselect(key="r_states").value, ["CA"])
-        self.assertEqual(at.multiselect(key="r_weather").value, ["Rain"])
-        at.slider(key="r_hours").set_range(0, 0).run()
-        at.select_slider(key="r_support").set_value(10000).run()
+        self.assertEqual([widget.label for widget in at.checkbox if widget.value], ["Random Forest", "XGBoost"])
+        at.button_group(key="split").set_value(FROM_FIT).run()
         self.assertFalse(at.exception)
-        for name in ("Time context", "Method & evidence"):
-            at.button_group(key="r_view").set_value(name).run()
-            self.assertFalse(at.exception)
+        self.assertIn("Random Forest (refit)", [widget.label for widget in at.checkbox])
+        self.choose(at, ["Random Forest (refit)"])
+        self.assertFalse(at.exception)
+        self.assertEqual(len(at.get("plotly_chart")), 4)
+        self.assertNotIn("cost", [s["layout"]["meta"]["chart"] for s in self.charts(at)])
+        at.button_group(key="split").set_value(VALIDATION).run()
+        self.assertFalse(at.exception)
+        self.assertEqual([widget.label for widget in at.checkbox if widget.value], [])
+        self.assertEqual(len(at.get("plotly_chart")), 0)
+        self.assertTrue(at.info)
 
 
 if __name__ == "__main__":
