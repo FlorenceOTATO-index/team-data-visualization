@@ -5,9 +5,10 @@ import streamlit as st
 
 import analysis_data as ad
 from model import dashboard as ml
+from model import impact
 
 ROOT = Path(__file__).resolve().parent
-VIEWS = ("Model evaluation", "RF explanations", "RF fine-tuning")
+VIEWS = ("Model evaluation", "Feature impact", "RF explanations", "RF fine-tuning")
 
 st.set_page_config(page_title="US Accidents | Model results", page_icon="📊", layout="wide")
 st.markdown(ml.STYLE, unsafe_allow_html=True)
@@ -20,7 +21,6 @@ html{font-size:17px}
 [data-testid="stWidgetLabel"] p{font-size:1rem;font-weight:600}
 [data-testid="stCaptionContainer"]{font-size:.9rem;line-height:1.5}
 .board-title{font-size:2rem;font-weight:650;line-height:1.2;margin-bottom:.35rem}
-.board-sub{color:#adc0d7;font-size:1rem;margin-bottom:.9rem}
 @media(max-width:700px){
 .board-title{font-size:1.55rem}.block-container{padding-left:1rem;padding-right:1rem}
 [role="radiogroup"]{flex-wrap:wrap!important;overflow:visible!important;gap:4px!important}
@@ -41,9 +41,7 @@ for key in (ml.SPLIT, ml.MODELS, ml.FEATURE, ml.RECORD, ml.EVALUATION_VIEW, ml.E
     if key in st.session_state:
         st.session_state[key] = st.session_state[key]
 
-st.markdown('<div class="board-title">US Accidents · Model results</div>'
-            '<div class="board-sub">Recorded traffic impact: less severe (Severity 1–2) versus more severe (Severity 3–4).</div>',
-            unsafe_allow_html=True)
+st.markdown('<div class="board-title">US Accidents · Model results</div>', unsafe_allow_html=True)
 nav, reload = st.columns([6, 1], vertical_alignment="bottom")
 with nav:
     view = st.segmented_control("Workspace", VIEWS, default=VIEWS[0], required=True,
@@ -67,7 +65,9 @@ try:
         ml.unavailable(run, ROOT)
     elif view == VIEWS[0]:
         ml.baseline_view(run, ROOT)
-    elif view == VIEWS[1]:
+    elif view == "Feature impact":
+        impact.render(ROOT, ml.get_explain(ROOT, run))
+    elif view == "RF explanations":
         ml.explain_view(run, ROOT)
     else:
         ml.tuning_view(run, ROOT)

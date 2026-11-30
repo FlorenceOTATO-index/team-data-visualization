@@ -13,7 +13,7 @@ from . import explain as ex
 from . import figures as fg
 from . import finetune as ft
 from . import comparison as compare
-from .controls import ordered, sort_buttons
+from .controls import kpis, ordered, sort_buttons
 from .data import FROM_FIT, VALIDATION, BaselineRun, fingerprint, load_run
 
 SPLIT, MODELS = "split", "models"
@@ -33,6 +33,20 @@ STYLE = """<style>
 .dash-tile-sub{font-size:16px;color:#adc0d7;margin:.4rem 0 .7rem;line-height:1.5}
 .dash-tile-head{min-height:2.5em;margin-bottom:.35rem}
 [class*="st-key-tile-confusion-"] .dash-tile-head{min-height:0}
+.sort-label{font-size:14px;white-space:nowrap;color:#adc0d7}
+[class*="st-key-sort-"]{row-gap:.3rem!important;margin:.2rem 0 .5rem}
+[class*="st-key-sort-"] [data-testid="stMarkdownContainer"] p{margin:0}
+[class*="st-key-sort-"] button{min-height:30px;height:30px;padding:0 6px;font-size:17px;border-radius:5px}
+.kpi-grid{display:grid;grid-template-columns:repeat(var(--kpi-count),minmax(0,1fr));gap:12px;margin:.7rem 0 1rem}
+.kpi-card{background:#102037;border:1px solid #2a3c55;border-radius:9px;padding:14px 16px;min-width:0}
+.kpi-label{font-size:15px;color:#adc0d7;font-weight:600;line-height:1.4}
+.kpi-value{font-size:32px;line-height:1.25;font-weight:650;color:#edf3fb;margin:5px 0}
+.kpi-note{font-size:14px;color:#adc0d7;line-height:1.4;overflow-wrap:anywhere}
+.kpi-compact{gap:8px;margin:.4rem 0 .7rem}.kpi-compact .kpi-card{padding:9px 11px}
+.kpi-compact .kpi-value{font-size:25px;margin:3px 0}.kpi-compact .kpi-label,.kpi-compact .kpi-note{font-size:14px}
+[class*="st-key-tile-impact-"] h3{font-size:20px;line-height:1.35;min-height:2.7em}
+@media(max-width:850px){.kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi-value{font-size:28px}
+.kpi-card:last-child:nth-child(odd){grid-column:1/-1}}
 .dash-empty{color:#adc0d7;font-size:1rem;margin:.3rem 0 .6rem}
 .eval-cohort{font-size:18px;color:#edf3fb;margin:.8rem 0 .35rem;line-height:1.5}
 .eval-cohort span{color:#adc0d7;margin-left:.6rem}
@@ -40,6 +54,8 @@ STYLE = """<style>
 .st-key-evaluation_view [role="radio"]{flex:1 1 100%!important}
 :is(.st-key-tile-importance,.st-key-tile-dependence) [data-testid="stElementContainer"]:has(.stPlotlyChart){overflow-x:auto}
 :is(.st-key-tile-importance,.st-key-tile-dependence) [data-testid="stFullScreenFrame"]:has(.stPlotlyChart){min-width:620px}
+.st-key-tile-errors [data-testid="stElementContainer"]:has(.stPlotlyChart){overflow-x:auto}
+.st-key-tile-errors [data-testid="stFullScreenFrame"]:has(.stPlotlyChart){min-width:580px}
 }
 </style>"""
 
@@ -206,8 +222,10 @@ def explain_view(run: BaselineRun, root: Path) -> None:
     feature = _choice(FEATURE, names, names[0], ex.label)
     view = st.segmented_control("Explanation view", ("Feature patterns", "Individual record"),
                                 key=EXPLANATION_VIEW, default=None if EXPLANATION_VIEW in st.session_state else "Feature patterns", required=True)
-    st.caption(f"SHAP: {ex.SHAP_MODEL}, {e.cohort_rows:,} sampled future-period test accidents. "
-               f"Impurity importance: {e.importance_label}.")
+    kpis([("SHAP cohort", f"{e.cohort_rows:,}", ex.SHAP_MODEL + " · future-period test sample"),
+          ("Explained features", str(len(e.feature_names)), "All inputs of the RF refit"),
+          ("Local examples", str(e.local.row_id.nunique()), "Saved individual explanations"),
+          ("Impurity model sample", "10%", "Separate GPU Random Forest (cuML)")])
     if view == "Feature patterns":
         with tile("importance"):
             d = ex.importance_rows(e, feature)
@@ -249,10 +267,9 @@ def explain_view(run: BaselineRun, root: Path) -> None:
                         "caught": "Correct more-severe prediction: the model and recorded class agree.",
                         "correct": "Correct less-severe prediction: the model and recorded class agree."}
             st.info(outcomes[rec.outcome])
-            score, cutoff, reference = st.columns(3)
-            score.metric("More-severe model score", f"{rec.p:.1%}")
-            cutoff.metric("Classification cutoff", f"{ex.THRESHOLD:.0%}")
-            reference.metric("SHAP reference score", f"{e.base_value:.1%}")
+            kpis([("More-severe model score", f"{rec.p:.1%}", "Saved RF refit prediction"),
+                  ("Classification cutoff", f"{ex.THRESHOLD:.0%}", "At or above = predicted more severe"),
+                  ("SHAP reference score", f"{e.base_value:.1%}", "Starting point of this explanation")], compact=True)
             steps = ex.waterfall(e, rid)
             net = float(steps.contribution.sum())*100
             st.markdown(f"**How the score is built:** {e.base_value:.1%} reference score "
@@ -297,11 +314,11 @@ def tuning_view(run: BaselineRun, root: Path) -> None:
                         "folder. Use Reload results after updating the complete bundle.</div>", unsafe_allow_html=True)
             return
         a, b = t.metrics["after"], t.metrics["before"]
-        move = "raises" if a["macro_f1"] > b["macro_f1"] else ("lowers" if a["macro_f1"] < b["macro_f1"] else "keeps")
-        tile_head(f"Fine-tuning {move} Random Forest macro-F1 from {b['macro_f1']:.3f} to {a['macro_f1']:.3f}")
-        st.markdown(f"<div class='dash-tile-sub'>GPU Random Forest (cuML), {len(a['selected_features'])} selected "
-                    f"features, trained on {a['train_rows']:,} rows · chronological test split, {t.test_rows:,} rows · "
-                    "not the baseline Random Forest</div>", unsafe_allow_html=True)
+        tile_head("GPU Random Forest (cuML) · fine-tuning")
+        kpis([("Tuned Macro-F1", f"{a['macro_f1']:.3f}", f"Defaults {b['macro_f1']:.3f}"),
+              ("Tuned severe-case recall", f"{a['more_severe_recall']:.1%}", f"Defaults {b['more_severe_recall']:.1%}"),
+              ("Training rows", f"{a['train_rows']:,}", f"{len(a['selected_features'])} selected features"),
+              ("Future-period test rows", f"{t.test_rows:,}", "Evaluated after configuration selection")])
         for w in t.warnings:
             st.warning(w)
         big, share, severe = ft.always_one_class(t)
@@ -451,13 +468,10 @@ def baseline_view(run: BaselineRun, root: Path) -> None:
     less, more = run.class_sizes[split]
     total = less + more
     label = "Validation data" if split == VALIDATION else "Future-period test data"
-    st.markdown(f"<div class='eval-cohort'><b>{label}</b><span>{total:,} accidents · {more:,} more severe ({more/total:.1%})</span></div>",
-                unsafe_allow_html=True)
-    if split == VALIDATION:
-        st.caption("Used to compare candidates before selecting a final model. The future-period test is shown separately.")
-    else:
-        boundary = run.cleaning.get("holdout_start", "the chronological boundary")
-        st.caption(f"Unseen accidents from {boundary}. Not used for model selection. Refit = fit + validation training rows; other candidates = fit rows only.")
+    kpis([("Evaluated accidents", f"{total:,}", label),
+          ("Recorded more severe", f"{more/total:.1%}", f"{more:,} accidents · Severity 3–4"),
+          ("Models compared", str(len(models)), "Checked models only"),
+          ("Majority-class accuracy", f"{less/total:.1%}", "Predicting less severe for every accident")])
     if not models:
         st.info("Check at least one model in Models to compare.")
         return
@@ -465,19 +479,28 @@ def baseline_view(run: BaselineRun, root: Path) -> None:
     if view == "Confusion matrices":
         matrices(run, split, data)
     else:
-        st.caption(f"Predicting every accident as less severe already gives {less/total:.1%} accuracy. "
-                   "Use class-balanced scores and the missed-severe/false-alarm trade-off.")
         left, right = st.columns(2, gap="medium")
         with left, tile("performance"):
             tile_head("Compare model performance")
-            st.caption("Class-balanced scores and ranking quality · higher is better")
+            best = data.loc[data.macro_f1.idxmax()]
+            auc_best = data.loc[data.roc_auc_more_severe_3_4.idxmax()]
+            kpis([("Highest shown Macro-F1", f"{best.macro_f1:.3f}", best.model),
+                  ("Highest shown ROC-AUC", f"{auc_best.roc_auc_more_severe_3_4:.3f}", auc_best.model)], compact=True)
             field, asc = sort_buttons("sort_performance", {c: label for c, label, _ in compare.METRICS}, ("macro_f1", False))
             chart(compare.performance(ordered(data, field, asc, "model")), f"performance_{split}", name="performance")
         with right, tile("errors"):
-            tile_head("Compare missed severe accidents and false alarms")
-            st.caption("Both use 10,000 evaluated accidents as the denominator · lower is better")
-            field, asc = sort_buttons("sort_errors", {c: label for c, label, *_ in compare.ERRORS}, ("missed_per_10000", True))
+            tile_head("Find severe accidents with fewer false alarms")
+            found = data.loc[data.recall.idxmax()]
+            lean = data.loc[data.alarms_per_10000.idxmin()]
+            kpis([("Highest severe-case recall", f"{found.recall:.1%}", found.model),
+                  ("Fewest false alarms / 10k", f"{lean.alarms_per_10000:,.0f}", lean.model)], compact=True)
+            field, asc = sort_buttons("sort_errors", {c: label for c, label, *_ in compare.ERRORS}, ("recall", False))
             chart(compare.errors(ordered(data, field, asc, "model")), f"errors_{split}", name="errors")
+            with st.expander("What decision does this comparison support?"):
+                st.markdown("**Detection:** recall = severe accidents found / recorded severe accidents. "
+                            "**Workload:** false alarms / all evaluated accidents × 10,000. A false alarm is a less-severe accident flagged as more severe. "
+                            "Compare higher recall with lower false-alarm workload; the two panels deliberately use different denominators. "
+                            "Counts alone can hide poor detection when severe cases are rare. Severity here describes recorded traffic impact.")
         left, right = st.columns(2, gap="medium")
         with left, tile("roc"):
             tile_head("ROC curves across score thresholds")

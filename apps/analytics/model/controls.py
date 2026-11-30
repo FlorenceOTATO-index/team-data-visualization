@@ -1,5 +1,6 @@
-"""Small, chart-local sorting controls; sorting never changes the selected data."""
+"""Direct, chart-local sorting controls; sorting preserves the selected data."""
 from functools import partial
+import html
 
 import streamlit as st
 
@@ -9,23 +10,32 @@ def _set_order(key, column, ascending):
 
 
 def sort_buttons(key, choices, default):
-    """Offer both directions for every plotted series, with one shared category order."""
+    """One compact ↑ and ↓ button beside each series label. No extra menu."""
     column, ascending = st.session_state.get(key, default)
     if column not in choices:
         column, ascending = default
-    direction = "low → high" if ascending else "high → low"
-    with st.popover(f"Sort: {choices[column]} · {direction}", width="stretch"):
-        st.caption("Reorder the categories by any series. Values and the selected records stay the same.")
+    with st.container(horizontal=True, gap="small", key=f"sort-{key}"):
         for field, label in choices.items():
-            st.markdown(f"**{label}**")
-            low, high = st.columns(2)
-            for area, asc, text in ((low, True, "↑ Low → high"), (high, False, "↓ High → low")):
-                area.button(text, key=f"{key}_{field}_{asc}", width="stretch",
-                            disabled=(column == field and ascending == asc),
-                            on_click=partial(_set_order, key, field, asc))
+            with st.container(horizontal=True, gap="small", vertical_alignment="center", width="content"):
+                st.markdown(f"<span class='sort-label'>{html.escape(label)}</span>", unsafe_allow_html=True, width="content")
+                for asc, symbol in ((True, "↑"), (False, "↓")):
+                    st.button(symbol, key=f"{key}_{field}_{asc}", width=34,
+                              type="primary" if column == field and ascending == asc else "secondary",
+                              help=f"Sort {label}: {'low to high' if asc else 'high to low'}",
+                              on_click=partial(_set_order, key, field, asc))
     return column, ascending
 
 
 def ordered(data, column, ascending, label):
-    """Use the label to break ties consistently, independent of the previous order."""
+    """Break ties by label so category order is stable across repeated clicks."""
     return data.sort_values([column, label], ascending=[ascending, True], kind="stable")
+
+
+def kpis(items, compact=False):
+    """Readable KPI cards: (label, value, supporting fact), with no hidden ranking rule."""
+    cards = "".join("<div class='kpi-card' role='group' aria-label='" + html.escape(str(label), quote=True)
+                    + "'><div class='kpi-label'>" + html.escape(str(label)) + "</div><div class='kpi-value'>"
+                    + html.escape(str(value)) + "</div><div class='kpi-note'>" + html.escape(str(note)) + "</div></div>"
+                    for label, value, note in items)
+    st.markdown(f"<div class='kpi-grid {'kpi-compact' if compact else ''}' style='--kpi-count:{len(items)}'>{cards}</div>",
+                unsafe_allow_html=True)
