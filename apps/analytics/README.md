@@ -45,17 +45,19 @@ The cohort heading states the accident count and actual more-severe class suppor
 
 Each comparison answers a different question:
 
-- **Grouped model performance:** macro-F1, balanced accuracy and ROC-AUC, with fixed 0–1 score ticks and larger labels. Higher is better. Each model occupies a row; colors identify metrics. A refit is hatched because it uses more training rows.
+- **Grouped model performance:** macro-F1, balanced accuracy and ROC-AUC, with fixed 0–1 score ticks and larger labels. Higher is better. Each model occupies a row; colors identify metrics. The refit uses solid metric colors and is explicitly named because it uses more training rows.
 - **Grouped error burden:** missed severe accidents and false alarms per **10,000 evaluated accident reports**, using the same whole-cohort denominator. Lower is better. Hover shows the actual error count and cohort size. These are report volumes, not population accident risk or a weighted cost function; the two error types can have different practical consequences.
-- **ROC curves:** ranking quality across stored score thresholds. AUCs shown on hover and in the performance chart come from the metrics files; the dotted diagonal represents chance. Colors and line styles distinguish models.
-- **Training time versus macro-F1:** the observed quality/time trade-off for candidates trained on the same fit cohort. Time uses a logarithmic axis labeled in actual seconds. There was one observed fit per model, so this is not a controlled speed benchmark. The refit is excluded because its training cohort is larger.
-- **Confusion matrices:** one readable matrix per checked model. Rows are actual classes and columns are predicted classes. The large percentage uses the actual row as its denominator; the count is on a separate line. All matrices use the same 0–100% scale. Class definitions appear once in the app heading.
+- **ROC curves:** ranking quality across stored score thresholds. AUCs shown on hover and in the performance chart come from the metrics files; the dotted diagonal represents chance. Click a curve point to keep its model, AUC and operating rates visible while dimming the other curves. Double-clicking a legend name isolates that curve. This inspection affects only the ROC chart.
+- **Training time versus macro-F1:** the observed quality/time trade-off for candidates trained on the same fit cohort. Time uses a linear axis starting at zero; macro-F1 uses the full 0–1 range. There was one observed fit per model, so this is not a controlled speed benchmark. The refit is excluded because its training cohort is larger.
+- **Confusion matrices:** a dedicated Result view opens the matrices directly, with compact cards that wrap to the available screen width. There is one matrix per checked model. Rows are actual classes and columns are predicted classes. The large percentage uses the actual row as its denominator; the count is on a separate line. All matrices use the same 0–100% scale. Class definitions appear once in the app heading.
+
+Each bar chart has a local sorting menu with low-to-high and high-to-low buttons for every series. A shared category order follows the chosen series; sorting does not alter values, cohorts or the checked models.
 
 The metrics/counts expander and CSV download contain only the checked models. Future-period results are diagnostic; they do not retrospectively select the trained model. Individual prediction scores are unavailable for all candidates, so the app does not fabricate calibration, precision–recall curves or threshold simulations.
 
 ## RF explanations and fine-tuning
 
-The **3,000-record SHAP cohort** explains the selected full-data scikit-learn Random Forest refit. Feature selection connects global importance, dependence and an individual-record waterfall. Signed contributions change the model score; they do not establish causal effects.
+The **3,000-record SHAP cohort** explains the selected full-data scikit-learn Random Forest refit. Feature patterns links global importance to feature dependence. Individual record separately states the recorded class, predicted class, more-severe model score, classification cutoff and SHAP reference score. The signed contribution chart uses a fixed −100 to +100 percentage-point axis centred on zero; its eight largest individual effects and the sum of remaining effects reconstruct the score from the reference. These explain a prediction, not causal effects or calibrated accident risk.
 
 The impurity-importance panel belongs to a **different cuML forest trained on stratified 10% samples** (624,891 train / 136,178 test records). Its source is labeled beside the SHAP source. It must not be attributed to the full-data refit or tuned forest.
 
@@ -71,7 +73,7 @@ The baseline outputs come from team commit `acaf559`; sampled cuML importance fr
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-The tests cover artifact integrity, numeric consistency, error denominators, real model filtering, cohort switching, refit handling, empty selections and workspace navigation. Only the selected workspace renders, and there is no polling or training in the app. Use **Reload results** after replacing a complete result bundle.
+The tests cover artifact integrity, numeric consistency, error denominators, real model filtering, cohort switching, refit rendering, full-scale axes, chart sorting, ROC selection scope, SHAP additivity after sorting, compact matrices, empty selections and workspace navigation. Only the selected workspace renders, and there is no polling or training in the app. Use **Reload results** after replacing a complete result bundle.
 
 Optional input overrides: `DATA230_BINARY_DIR`, `DATA230_RF_TUNING_DIR`, `DATA230_CLEANING_LOG`. Do not mix files from different runs.
 

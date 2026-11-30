@@ -1,5 +1,4 @@
 """Model comparisons that change their plotted data when models are checked or unchecked."""
-import numpy as np
 import plotly.graph_objects as go
 
 from . import figures as fg
@@ -30,8 +29,7 @@ def performance(data):
     fig = go.Figure()
     for column, label, color in METRICS:
         fig.add_trace(go.Bar(x=data[column], y=data.model, orientation="h", name=label,
-            marker=dict(color=color, cornerradius=2, pattern=dict(shape=["/" if r else "" for r in data.refit],
-                        fgcolor=fg.SURFACE, solidity=.18)),
+            marker=dict(color=color, cornerradius=2),
             text=[f"{v:.3f}" for v in data[column]], textposition="outside", textfont=dict(size=16, color=fg.INK),
             cliponaxis=False, hovertemplate="<b>%{y}</b><br>"+label+": %{x:.6f}<extra></extra>"))
     _groups(fig, data.model, max(350, 145 + 72*len(data)))
@@ -66,21 +64,29 @@ def _legend_below(fig, count):
                                   bgcolor="rgba(0,0,0,0)", itemclick=False, itemdoubleclick=False))
 
 
-def roc(points, aucs):
+def roc(points, aucs, focus=None):
     fig = go.Figure(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", showlegend=False,
                               line=dict(color=fg.REF, width=1.4, dash="dot"), hoverinfo="skip"))
     for row in aucs.itertuples():
         group = points[points.model == row.model]
-        fig.add_trace(go.Scatter(x=group.fpr, y=group.tpr, mode="lines",
-            name=row.model,
-            line=dict(color=COLORS[row.model], width=2.5, dash=_curve_style(row)["dash"]),
+        active = focus == row.model
+        fig.add_trace(go.Scatter(x=group.fpr, y=group.tpr, mode="lines+markers",
+            name=row.model, customdata=[row.model]*len(group),
+            opacity=1 if focus is None or active else .24,
+            line=dict(color=COLORS[row.model], width=4 if active else 2.5, dash=_curve_style(row)["dash"]),
+            marker=dict(size=5 if active else 3, color=COLORS[row.model]),
+            selected=dict(marker=dict(opacity=1)), unselected=dict(marker=dict(opacity=1)),
             hovertemplate=f"<b>{row.model}</b> · AUC {row.roc_auc:.4f}<br>False-positive rate %{{x:.3f}}"
                           "<br>True-positive rate %{y:.3f}<extra></extra>"))
     fg._style(fig, "", "", 580)
     _legend_below(fig, len(aucs))
+    fig.update_layout(clickmode="event+select", dragmode="zoom", hovermode="closest",
+                      legend=dict(itemclick="toggle", itemdoubleclick="toggleothers"))
     grid = dict(showgrid=True, gridcolor=fg.GRID, tickvals=[0, .25, .5, .75, 1], range=[0, 1])
     fig.update_xaxes(title="False-positive rate", **grid)
     fig.update_yaxes(title="True-positive rate<br>more severe", **grid)
+    fig.update_xaxes(fixedrange=False, minallowed=0, maxallowed=1)
+    fig.update_yaxes(fixedrange=False, minallowed=0, maxallowed=1)
     return fig
 
 
@@ -93,15 +99,10 @@ def cost(data):
             hovertemplate=f"<b>{row.model}</b><br>Fit {row.fit_seconds:,.2f} s<br>Macro-F1 {row.macro_f1:.6f}<extra></extra>"))
     fg._style(fig, "", "", 580)
     _legend_below(fig, len(data))
-    low, high = data.fit_seconds.min(), data.fit_seconds.max()
-    ticks = [m*10.0**e for e in range(int(np.floor(np.log10(low))), int(np.ceil(np.log10(high)))+1)
-             for m in (1, 2, 5) if low*.65 <= m*10.0**e <= high*1.4]
-    if len(ticks) > 8:
-        ticks = [v for i, v in enumerate(ticks) if i % 2 == 0]
-    fig.update_xaxes(type="log", range=[np.log10(low)-.18, np.log10(high)+.18], tickvals=ticks,
-                     ticktext=[f"{v:,.0f}" if v >= 1 else f"{v:g}" for v in ticks], title="Model fitting time (seconds)<br>log scale",
+    high = float(data.fit_seconds.max())
+    fig.update_xaxes(type="linear", range=[0, max(1, high*1.08)], tickformat=",.0f",
+                     title="Model fitting time (seconds) · linear scale",
                      showgrid=True, gridcolor=fg.GRID)
-    spread = max(.04, float(data.macro_f1.max()-data.macro_f1.min()))
-    fig.update_yaxes(title="Macro-F1 · higher is better", range=[max(0, data.macro_f1.min()-spread*.25),
-                     min(1, data.macro_f1.max()+spread*.25)], showgrid=True, gridcolor=fg.GRID)
+    fig.update_yaxes(title="Macro-F1 · higher is better", range=[0, 1], tickvals=[0, .25, .5, .75, 1],
+                     showgrid=True, gridcolor=fg.GRID)
     return fig

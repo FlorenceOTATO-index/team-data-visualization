@@ -436,7 +436,7 @@ def default_record(e: Explain) -> str:
 
 
 def record_name(rec: pd.Series) -> str:
-    return f"{OUTCOME_NAMES[rec['outcome']]} · {rec['row_id']} · P {rec['p']:.3f}"
+    return f"{OUTCOME_NAMES[rec['outcome']]} · {rec['row_id']} · score {rec['p']:.1%}"
 
 
 def show_value(e: Explain, feature: str, value) -> str:
@@ -467,16 +467,3 @@ def waterfall(e: Explain, row_id: str, top: int = MAX_STEPS) -> pd.DataFrame:
     d["end"] = e.base_value + d["contribution"].cumsum()
     d["start"] = d["end"] - d["contribution"]
     return d
-
-
-def record_takeaway(rec: pd.Series, steps: pd.DataFrame) -> str:
-    p = rec["p"]
-    lead = {"caught": f"Caught: P(more severe) {p:.3f} for a more-severe accident",
-            "missed": f"Missed: P(more severe) {p:.3f} for a more-severe accident",
-            "false_alarm": f"False alarm: P(more severe) {p:.3f} for a less-severe accident",
-            "correct": f"Correct: P(more severe) {p:.3f} for a less-severe accident"}[rec["outcome"]]
-    named = steps[steps["feature"].notna()]
-    if named.empty:
-        return lead
-    first = named.iloc[0]
-    return f"{lead}; {first['label']} moves it most ({signed(first['contribution'])})"

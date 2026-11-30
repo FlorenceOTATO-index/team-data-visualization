@@ -67,7 +67,8 @@ def _zero_line(fig: go.Figure) -> None:
     fig.add_shape(type="line", x0=0, x1=0, y0=0, y1=1, yref="paper", line=dict(color=AXIS, width=1))
 
 
-def fig_confusion(cm: pd.DataFrame, shares: pd.DataFrame, title: str, subtitle: str, height: int = 440) -> go.Figure:
+def fig_confusion(cm: pd.DataFrame, shares: pd.DataFrame, title: str, subtitle: str, height: int = 440,
+                  compact: bool = False) -> go.Figure:
     """Two actual rows and predicted columns; row shares in large text, counts on a separate line."""
     z, counts = shares.to_numpy(float), cm.to_numpy(float)
     labels = ["Less<br>severe", "More<br>severe"]
@@ -77,14 +78,14 @@ def fig_confusion(cm: pd.DataFrame, shares: pd.DataFrame, title: str, subtitle: 
         hovertemplate="Actual %{y}<br>Predicted %{x}<br>%{z:.1%} of this actual class<br>%{customdata:,.0f} accidents<extra></extra>"))
     for i, actual in enumerate(labels):
         for j, predicted in enumerate(labels):
-            fig.add_annotation(x=predicted, y=actual, text=_cell(z[i, j], counts[i, j], 28, 18),
+            fig.add_annotation(x=predicted, y=actual, text=_cell(z[i, j], counts[i, j], 24 if compact else 28, 16 if compact else 18),
                 showarrow=False, align="center", font=dict(color="#091321" if z[i, j] > .55 else INK))
     _style(fig, title, subtitle, height)
-    fig.update_layout(margin=dict(l=12, r=12, t=14, b=78))
-    fig.update_xaxes(type="category", title="Predicted class", tickangle=0,
-                     tickfont=dict(color=INK, size=17), title_standoff=16)
-    fig.update_yaxes(type="category", autorange="reversed", title="Actual class",
-                     tickfont=dict(color=INK, size=17), title_standoff=14)
+    fig.update_layout(margin=dict(l=4 if compact else 12, r=4 if compact else 12, t=6 if compact else 14, b=6 if compact else 78))
+    fig.update_xaxes(type="category", title=None if compact else "Predicted class", tickangle=0,
+                     tickfont=dict(color=INK, size=15 if compact else 17), title_standoff=16)
+    fig.update_yaxes(type="category", autorange="reversed", title=None if compact else "Actual class",
+                     tickfont=dict(color=INK, size=15 if compact else 17), title_standoff=14)
     return fig
 
 
@@ -243,46 +244,26 @@ def fig_shap_numeric(points: pd.DataFrame, bins: pd.DataFrame, x_title: str, hei
     return fig
 
 
-def fig_waterfall(steps: pd.DataFrame, base: float, p: float, threshold: float, height: int = 400) -> go.Figure:
-    """One accident's SHAP waterfall: from the base value, each bar adds one feature's SHAP value (largest first; the
-    last bar sums the rest), ending at the model's P(more severe), drawn as a dark diamond. Red bars push up, blue
-    down; dotted connectors carry the running total. Trace 0 holds the bars in row order, so a click reads the
-    feature from the point index."""
-    n = len(steps)
-    c, start, end = steps["contribution"].astype(float), steps["start"].astype(float), steps["end"].astype(float)
-    fig = go.Figure()
-    fig.add_trace(go.Bar(
-        x=c, base=start, y=list(range(n)), orientation="h", width=0.62, name="SHAP value",
-        marker=dict(color=sign_colours(c), line=dict(width=0), cornerradius=2),
-        text=[_signed(v) for v in c], textposition="outside", cliponaxis=False, textfont=dict(color=INK, size=16),
-        selected=dict(marker=dict(opacity=1)), unselected=dict(marker=dict(opacity=1)),
-        customdata=np.c_[steps["label"], [f"{v:+.6f}" for v in c], [f"{v:.4f}" for v in start], [f"{v:.4f}" for v in end]],
-        hovertemplate="<b>%{customdata[0]}</b><br>SHAP %{customdata[1]}: %{customdata[2]} → %{customdata[3]}<extra></extra>"))
-    xs, ys = [], []
-    for i in range(n):
-        nxt = float(start.iloc[i + 1]) if i + 1 < n else p
-        xs += [float(end.iloc[i]), nxt, None]
-        ys += [i + 0.31, i + 1 - (0.31 if i + 1 < n else 0.2), None]
-    fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", line=dict(color=MUTED, width=1, dash="dot"), hoverinfo="skip",
-                             name="Running total"))
-    fig.add_trace(go.Scatter(
-        x=[p], y=[n], mode="markers+text", marker=dict(symbol="diamond", size=16, color=INK), name="Prediction",
-        text=[f"<b>{p:.3f}</b>"], textposition="middle right", textfont=dict(color=INK, size=16), cliponaxis=False,
-        hovertemplate=f"P(more severe) = {p:.6f}<extra></extra>"))
+def fig_contributions(steps: pd.DataFrame, height: int = 500) -> go.Figure:
+    """Independent signed SHAP effects on a full, zero-centred percentage-point scale.
+
+    Unlike cumulative waterfall steps, these bars can be sorted without changing their meaning.
+    The caller separately shows baseline + sum of effects = model score.
+    """
+    values = steps["contribution"].astype(float)*100
+    labels = [str(label).replace(" = ", "<br>") for label in steps["label"]]
+    fig = go.Figure(go.Bar(
+        x=values, y=labels, orientation="h", width=.65,
+        marker=dict(color=sign_colours(values), cornerradius=2),
+        text=[f"{_signed(v, 1)} pp" for v in values], textposition="outside", cliponaxis=False,
+        textfont=dict(size=17, color=INK), customdata=list(steps["label"]),
+        hovertemplate="<b>%{customdata}</b><br>Contribution: %{x:+.2f} percentage points<extra></extra>"))
     _style(fig, "", "", height)
-    lo = min(float(start.min()), float(end.min()), base, p, threshold)
-    hi = max(float(start.max()), float(end.max()), base, p, threshold)
-    pad = 0.22 * ((hi - lo) or 0.05)
-    same = abs(base - threshold) < 5e-4
-    lines = [(threshold, f"Start = threshold {threshold:.2f}" if same else f"Threshold {threshold:.2f}", "dash")]
-    if not same:
-        lines.append((base, f"Start {base:.2f}", "dot"))
-    for x, text, dash in lines:
-        fig.add_shape(type="line", x0=x, x1=x, y0=-0.55, y1=n + 0.5, line=dict(color=REF, width=1, dash=dash))
-        fig.add_annotation(x=x, y=-0.55, text=text, showarrow=False, yanchor="bottom", font=dict(color=INK2, size=15))
-    fig.update_xaxes(range=[lo - pad, hi + pad], showgrid=True, gridcolor=GRID, nticks=6, tickformat=".2f",
-                     title="P(more severe)", fixedrange=False, minallowed=lo - pad, maxallowed=hi + pad)
-    fig.update_yaxes(tickvals=list(range(n + 1)), ticktext=[*steps["label"], "<b>Prediction</b>"],
-                     range=[n + 0.6, -1.1], tickfont=dict(color=INK, size=16), ticksuffix="  ")
-    fig.update_layout(margin=dict(l=4, r=48, t=8, b=8))
+    fig.update_xaxes(range=[-100, 100], tickvals=[-100, 0, 100], ticktext=["−100", "0", "+100"],
+                     title="Score change<br>(percentage points)<br>zero = no effect",
+                     showgrid=True, gridcolor=GRID)
+    fig.update_yaxes(type="category", categoryorder="array", categoryarray=labels,
+                     autorange="reversed", tickfont=dict(size=16, color=INK))
+    fig.update_layout(margin=dict(l=4, r=18, t=8, b=8))
+    _zero_line(fig)
     return fig

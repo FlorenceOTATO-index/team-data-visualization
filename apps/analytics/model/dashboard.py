@@ -13,10 +13,12 @@ from . import explain as ex
 from . import figures as fg
 from . import finetune as ft
 from . import comparison as compare
+from .controls import ordered, sort_buttons
 from .data import FROM_FIT, VALIDATION, BaselineRun, fingerprint, load_run
 
 SPLIT, MODELS = "split", "models"
 FEATURE, RECORD = "feature", "record"
+EVALUATION_VIEW, EXPLANATION_VIEW = "evaluation_view", "explanation_view"
 TUNING_HEIGHT = 470
 EXPLAIN_HEIGHT = 480
 
@@ -30,10 +32,12 @@ STYLE = """<style>
 .dash-tile-title{font-size:19px;font-weight:650;color:#edf3fb;line-height:1.4;margin:0}
 .dash-tile-sub{font-size:16px;color:#adc0d7;margin:.4rem 0 .7rem;line-height:1.5}
 .dash-tile-head{min-height:2.5em;margin-bottom:.35rem}
+[class*="st-key-tile-confusion-"] .dash-tile-head{min-height:0}
 .dash-empty{color:#adc0d7;font-size:1rem;margin:.3rem 0 .6rem}
 .eval-cohort{font-size:18px;color:#edf3fb;margin:.8rem 0 .35rem;line-height:1.5}
 .eval-cohort span{color:#adc0d7;margin-left:.6rem}
 @media(max-width:700px){
+.st-key-evaluation_view [role="radio"]{flex:1 1 100%!important}
 :is(.st-key-tile-importance,.st-key-tile-dependence) [data-testid="stElementContainer"]:has(.stPlotlyChart){overflow-x:auto}
 :is(.st-key-tile-importance,.st-key-tile-dependence) [data-testid="stFullScreenFrame"]:has(.stPlotlyChart){min-width:620px}
 }
@@ -147,9 +151,9 @@ def chart(fig, key: str, models: list | None = None, by: str = "point", name: st
                         on_select=partial(_on_select, key, models, by, target, curves))
 
 
-def tile(name: str):
+def tile(name: str, width="stretch"):
     """A bordered dashboard tile (styled through its ``st-key-tile-*`` class)."""
-    return st.container(border=True, key=f"tile-{name}")
+    return st.container(border=True, key=f"tile-{name}", width=width)
 
 
 def tile_head(takeaway: str) -> None:
@@ -187,7 +191,7 @@ def _choice(key: str, options: list[str], default: str, fmt=str) -> str:
 
 
 def explain_view(run: BaselineRun, root: Path) -> None:
-    """Global importance (two measures), the chosen feature's SHAP dependence and one accident's SHAP waterfall."""
+    """Global patterns and an explicitly labelled individual-record explanation."""
     e = get_explain(root, run)
     if not e.ready:
         with tile("explain"):
@@ -196,44 +200,77 @@ def explain_view(run: BaselineRun, root: Path) -> None:
                 st.error("**The importance or SHAP files failed a check**, so nothing is shown.\n\n"
                          + "\n".join(f"- {x}" for x in e.errors))
             else:
-                st.markdown("<div class='dash-empty'>Not in this bundle: "
-                            + ", ".join(f"<code>{html.escape(f)}</code>" for f in e.missing_files) + ".</div>",
-                            unsafe_allow_html=True)
+                st.info("Missing explanation files: " + ", ".join(e.missing_files))
         return
     names = e.feature_names
     feature = _choice(FEATURE, names, names[0], ex.label)
-    st.markdown(f"<div class='dash-context'>SHAP: {ex.SHAP_MODEL}, {e.cohort_rows:,} random chronological-test "
-                f"accidents · Impurity importance: {html.escape(e.importance_label)}</div>", unsafe_allow_html=True)
-    with tile("importance"):
-        d = ex.importance_rows(e, feature)
-        tile_head(ex.importance_takeaway(e))
-        fig = fg.fig_importance(d, feature, f"Mean |SHAP| · {ex.SHAP_MODEL}", f"Impurity importance · {e.importance_short}",
-                                height=EXPLAIN_HEIGHT)
-        chart(fig, f"imp_{feature}", list(d["feature"]), by="point", name="importance", target=FEATURE)
-    c1, c2 = st.columns(2, gap="medium")
-    with c1, tile("dependence"):
-        dep = ex.dependence(e, feature)
-        tile_head(ex.dependence_takeaway(dep))
-        st.selectbox("Feature", names, key=FEATURE, format_func=ex.label, bind="query-params",
-                     label_visibility="collapsed", width=260)
-        if dep.kind == "numeric":
-            fig = fg.fig_shap_numeric(dep.points, dep.bins, dep.label, height=EXPLAIN_HEIGHT)
-        else:
-            fig = fg.fig_shap_groups(dep.groups, height=EXPLAIN_HEIGHT)
-        chart(fig, f"dep_{feature}", name="dependence")
-        if dep.shown < dep.total:
-            st.caption(f"The {dep.shown} most common of {dep.total} groups.")
-    with c2, tile("record"):
-        recs = ex.records(e).set_index("row_id", drop=False)
-        name = lambda r: ex.record_name(recs.loc[r])  # noqa: E731
-        rid = _choice(RECORD, list(recs.index), ex.default_record(e), name)
-        rec = recs.loc[rid]
-        steps = ex.waterfall(e, rid)
-        tile_head(ex.record_takeaway(rec, steps))
-        st.selectbox("Accident", list(recs.index), key=RECORD, format_func=name, bind="query-params",
-                     label_visibility="collapsed", width=340)
-        fig = fg.fig_waterfall(steps, e.base_value, float(rec["p"]), ex.THRESHOLD, height=EXPLAIN_HEIGHT)
-        chart(fig, f"wf_{rid}_{feature}", list(steps["feature"]), by="point", name="waterfall", target=FEATURE, curves=(0,))
+    view = st.segmented_control("Explanation view", ("Feature patterns", "Individual record"),
+                                key=EXPLANATION_VIEW, default=None if EXPLANATION_VIEW in st.session_state else "Feature patterns", required=True)
+    st.caption(f"SHAP: {ex.SHAP_MODEL}, {e.cohort_rows:,} sampled future-period test accidents. "
+               f"Impurity importance: {e.importance_label}.")
+    if view == "Feature patterns":
+        with tile("importance"):
+            d = ex.importance_rows(e, feature)
+            tile_head(ex.importance_takeaway(e))
+            field, asc = sort_buttons("sort_importance", {"shap": "Mean |SHAP|", "impurity": "Impurity importance"},
+                                      ("shap", False))
+            d = ordered(d, field, asc, "label")
+            fig = fg.fig_importance(d, feature, f"Mean |SHAP| · {ex.SHAP_MODEL}",
+                                    f"Impurity importance · {e.importance_short}", height=EXPLAIN_HEIGHT)
+            chart(fig, f"imp_{feature}", list(d["feature"]), name="importance", target=FEATURE)
+            st.caption("Both panels use the same feature order. Click a bar to inspect that feature below. "
+                       "The two importance measures come from different models and are not interchangeable.")
+        with tile("dependence"):
+            st.selectbox("Feature to inspect", names, key=FEATURE, format_func=ex.label, bind="query-params")
+            dep = ex.dependence(e, feature)
+            tile_head(ex.dependence_takeaway(dep))
+            if dep.kind == "numeric":
+                fig = fg.fig_shap_numeric(dep.points, dep.bins, dep.label, height=EXPLAIN_HEIGHT)
+            else:
+                groups = dep.groups.assign(magnitude=dep.groups["mean"].abs())
+                field, asc = sort_buttons("sort_dependence", {"mean": "Average signed effect", "magnitude": "Effect magnitude"},
+                                          ("mean", False))
+                fig = fg.fig_shap_groups(ordered(groups, field, asc, "group"), height=EXPLAIN_HEIGHT)
+            chart(fig, f"dep_{feature}", name="dependence")
+            if dep.shown < dep.total:
+                st.caption(f"The {dep.shown} most common of {dep.total} groups; sorting reorders these same groups.")
+    else:
+        with tile("record"):
+            recs = ex.records(e).set_index("row_id", drop=False)
+            name = lambda r: ex.record_name(recs.loc[r])
+            rid = _choice(RECORD, list(recs.index), ex.default_record(e), name)
+            st.selectbox("Accident to explain", list(recs.index), key=RECORD, format_func=name, bind="query-params")
+            rec = recs.loc[rid]
+            actual = "More severe" if rec.y_true else "Less severe"
+            predicted = "More severe" if rec.y_pred else "Less severe"
+            tile_head(f"Recorded: {actual} · Predicted: {predicted}")
+            outcomes = {"false_alarm": "False alarm: the model predicted more severe, but the recorded accident was less severe.",
+                        "missed": "Missed severe accident: the model predicted less severe, but the recorded accident was more severe.",
+                        "caught": "Correct more-severe prediction: the model and recorded class agree.",
+                        "correct": "Correct less-severe prediction: the model and recorded class agree."}
+            st.info(outcomes[rec.outcome])
+            score, cutoff, reference = st.columns(3)
+            score.metric("More-severe model score", f"{rec.p:.1%}")
+            cutoff.metric("Classification cutoff", f"{ex.THRESHOLD:.0%}")
+            reference.metric("SHAP reference score", f"{e.base_value:.1%}")
+            steps = ex.waterfall(e, rid)
+            net = float(steps.contribution.sum())*100
+            st.markdown(f"**How the score is built:** {e.base_value:.1%} reference score "
+                        f"{net:+.1f} percentage points from all features = **{rec.p:.1%}**. "
+                        f"A score at or above {ex.THRESHOLD:.0%} is classified as more severe.")
+            named = steps[steps.feature.notna()]
+            first = named.iloc[0]
+            st.markdown(f"The largest individual contribution is **{first['label']}**: "
+                        f"**{first.contribution*100:+.1f} percentage points** relative to the reference score.")
+            st.caption("The reference score is the starting point of the SHAP explanation; the cutoff is the classification rule. "
+                       "A model score is not a calibrated accident-risk estimate. These effects explain this prediction, not causes of severity.")
+            field, asc = sort_buttons("sort_record", {"contribution": "Signed effect", "magnitude": "Effect magnitude"},
+                                      ("magnitude", False))
+            steps = ordered(steps.assign(magnitude=steps.contribution.abs()), field, asc, "label")
+            chart(fg.fig_contributions(steps, height=500), f"effects_{rid}", name="contributions")
+            st.caption("Each bar starts at zero. Pink raises the more-severe score; blue lowers it. "
+                       "pp = percentage points. The eight largest individual effects are shown; the remaining effects are summed into Other features. "
+                       "The full −100 to +100 pp scale is fixed across accidents and sort orders.")
     with st.expander(f"Explainability checks ({len(e.checks)} passed)"):
         st.markdown(f"`{_rel(e.root, root)}/{ex.IMPORTANCE_DIR}/` and `{_rel(e.root, root)}/{ex.SHAP_DIR}/`\n"
                     + "\n".join(f"- {x}" for x in e.checks))
@@ -269,7 +306,11 @@ def tuning_view(run: BaselineRun, root: Path) -> None:
             st.warning(w)
         big, share, severe = ft.always_one_class(t)
         ref = ("Accuracy", share, f"All {big.lower()}<br>{share:.3f}")
-        chart(fg.fig_tuning(ft.tuning_bars(t), "Scores", "", ft.VARIANT_NAMES, height=TUNING_HEIGHT, reference=ref),
+        field, asc = sort_buttons("sort_tuning", ft.VARIANT_NAMES, ("after", False))
+        bars = ft.tuning_bars(t)
+        metric_order = ordered(bars[bars.variant == field], "value", asc, "metric").metric.tolist()
+        bars = bars.assign(_order=bars.metric.map({m: i for i, m in enumerate(metric_order)})).sort_values("_order")
+        chart(fg.fig_tuning(bars, "Scores", "", ft.VARIANT_NAMES, height=TUNING_HEIGHT, reference=ref),
               "tuning_bars", name="tuning_scores")
         st.caption("Confusion matrices: top number = share of the actual class; bottom number = accident count. The same 0–100% scale is used in both.")
         columns = st.columns(2, gap="large")
@@ -277,7 +318,7 @@ def tuning_view(run: BaselineRun, root: Path) -> None:
             with column:
                 st.markdown(f"**{ft.VARIANT_NAMES[variant]}**")
                 matrix = ft.labelled_matrix(t, variant)
-                chart(fg.fig_confusion(matrix, cd.confusion_shares(matrix), "", "", height=440),
+                chart(fg.fig_confusion(matrix, cd.confusion_shares(matrix), "", "", height=280, compact=True),
                       f"tuning_matrix_{variant}", name=f"tuning_confusion_{variant}")
         above = all(share > float(t.metrics[v]["accuracy"]) for v in ft.VARIANTS)
         st.caption(f"Every prediction uses threshold 0.5 and only {severe:.1%} of the test accidents are more severe, so "
@@ -350,66 +391,108 @@ def filters(run: BaselineRun) -> tuple[str, list[str]]:
     return split, chosen
 
 
+def _on_roc_select(key: str, split: str) -> None:
+    points = st.session_state[key]["selection"]["points"]
+    if not points:
+        return
+    point = points[-1]
+    model = point.get("customdata")
+    if isinstance(model, str) and model in compare.COLORS:
+        st.session_state["_roc_inspection"] = (split, model, point["x"], point["y"])
+
+
+def _clear_roc() -> None:
+    st.session_state.pop("_roc_inspection", None)
+    st.session_state["_roc_revision"] = st.session_state.get("_roc_revision", 0) + 1
+
+
+def roc_chart(run, split, models) -> None:
+    aucs = cd.roc_auc_table(run, split, models)
+    inspection = st.session_state.get("_roc_inspection")
+    if inspection and (inspection[0] != split or inspection[1] not in models):
+        _clear_roc()
+        inspection = None
+    focus = inspection[1] if inspection else None
+    if inspection:
+        _, model, fpr, tpr = inspection
+        auc = float(aucs.set_index("model").loc[model, "roc_auc"])
+        st.markdown(f"**{model} · ROC-AUC {auc:.4f}**")
+        st.caption(f"Clicked curve point: false-positive rate {fpr:.1%}; more-severe recall {tpr:.1%}. "
+                   "Other curves are dimmed only in this chart.")
+    else:
+        st.caption("Click a curve point to identify its model and rates. Double-click a legend name to isolate its curve.")
+    st.button("Show all ROC curves", key="clear_roc", on_click=_clear_roc, disabled=inspection is None)
+    fig = compare.roc(cd.roc_curves(run, split, models), aucs, focus)
+    fig.update_layout(meta={"chart": "roc"})
+    key = f"roc_{split}_{st.session_state.get('_roc_revision', 0)}"
+    st.plotly_chart(fig, width="stretch", config=fg.CONFIG, theme=None, key=key, selection_mode="points",
+                    on_select=partial(_on_roc_select, key, split))
+
+
+def matrices(run, split, data) -> None:
+    st.caption("Rows = recorded class; columns = predicted class. Large number = percentage of that recorded class; "
+               "small number = accident count. All matrices use the same 0–100% color scale.")
+    with st.container(horizontal=True, gap="small"):
+        for model in data.model:
+            with tile(f"confusion-{model}", width=350):
+                tile_head(model)
+                matrix = cd.confusion_matrix(run, split, model)
+                if matrix is None:
+                    st.info("No verified confusion matrix is available for this model.")
+                else:
+                    chart(fg.fig_confusion(matrix, cd.confusion_shares(matrix), "", "", height=260, compact=True),
+                          f"cm_{split}_{model}", name="confusion")
+
+
 def baseline_view(run: BaselineRun, root: Path) -> None:
     split, models = filters(run)
+    view = st.segmented_control("Result view", ("Comparisons", "Confusion matrices"),
+                                key=EVALUATION_VIEW, default=None if EVALUATION_VIEW in st.session_state else "Comparisons", required=True)
     less, more = run.class_sizes[split]
     total = less + more
     label = "Validation data" if split == VALIDATION else "Future-period test data"
     st.markdown(f"<div class='eval-cohort'><b>{label}</b><span>{total:,} accidents · {more:,} more severe ({more/total:.1%})</span></div>",
                 unsafe_allow_html=True)
     if split == VALIDATION:
-        st.caption("Used to compare candidate models before selecting a final model. The future-period test is shown separately.")
+        st.caption("Used to compare candidates before selecting a final model. The future-period test is shown separately.")
     else:
         boundary = run.cleaning.get("holdout_start", "the chronological boundary")
-        st.caption(f"Unseen accidents from {boundary}. These results were not used to choose the model. A refit uses fit + validation rows; candidates use the fit rows only.")
-    st.caption(f"Predicting every accident as less severe would already give {less/total:.1%} accuracy. Compare class-balanced scores and the missed-severe/false-alarm trade-off instead of accuracy alone.")
+        st.caption(f"Unseen accidents from {boundary}. Not used for model selection. Refit = fit + validation training rows; other candidates = fit rows only.")
     if not models:
         st.info("Check at least one model in Models to compare.")
         return
     data = cd.comparison(run, split, models)
-    left, right = st.columns(2, gap="medium")
-    with left, tile("performance"):
-        tile_head("Compare model performance")
-        st.caption("Class-balanced scores and ranking quality · higher is better")
-        chart(compare.performance(data), f"performance_{split}", name="performance")
-    with right, tile("errors"):
-        tile_head("Compare missed severe accidents and false alarms")
-        st.caption("Both use the same denominator: 10,000 evaluated accidents · lower is better")
-        if {"missed_per_10000", "alarms_per_10000"}.issubset(data.columns):
-            chart(compare.errors(data.dropna(subset=["missed_per_10000", "alarms_per_10000"])), f"errors_{split}", name="errors")
-        else:
-            st.info("Verified confusion counts are not available.")
-    left, right = st.columns(2, gap="medium")
-    with left, tile("roc"):
-        tile_head("ROC curves across score thresholds")
-        st.caption("Compare ranking quality independently of the displayed hard-label predictions. The diagonal represents chance.")
-        chart(compare.roc(cd.roc_curves(run, split, models), cd.roc_auc_table(run, split, models)),
-              f"roc_{split}", name="roc")
-    with right, tile("cost"):
-        tile_head("Training time and macro-F1")
-        st.caption("One observed fit per candidate · fitting time is not a controlled speed benchmark")
-        candidates = data[~data.refit]
-        if candidates.empty:
-            st.info("The refit uses more training rows, so its fitting time is excluded from this comparison.")
-        else:
-            chart(compare.cost(candidates), f"cost_{split}", name="cost")
-        if data.refit.any():
-            st.caption("The refit is excluded here because it was trained on the larger development set.")
-    st.markdown("### Confusion matrices")
-    st.caption("Rows = actual class; columns = predicted class. Top number = share of the actual class; bottom number = accident count. Every matrix uses the same 0–100% color scale.")
-    ordered = list(data.model)
-    for start in range(0, len(ordered), 2):
-        row = ordered[start:start+2]
-        columns = st.columns(len(row), gap="medium")
-        for column, model in zip(columns, row):
-            with column, tile(f"confusion-{model}"):
-                tile_head(model)
-                matrix = cd.confusion_matrix(run, split, model)
-                if matrix is None:
-                    st.info("No verified confusion matrix is available for this model.")
-                else:
-                    chart(fg.fig_confusion(matrix, cd.confusion_shares(matrix), "", "", height=440),
-                          f"cm_{split}_{model}", name="confusion")
+    if view == "Confusion matrices":
+        matrices(run, split, data)
+    else:
+        st.caption(f"Predicting every accident as less severe already gives {less/total:.1%} accuracy. "
+                   "Use class-balanced scores and the missed-severe/false-alarm trade-off.")
+        left, right = st.columns(2, gap="medium")
+        with left, tile("performance"):
+            tile_head("Compare model performance")
+            st.caption("Class-balanced scores and ranking quality · higher is better")
+            field, asc = sort_buttons("sort_performance", {c: label for c, label, _ in compare.METRICS}, ("macro_f1", False))
+            chart(compare.performance(ordered(data, field, asc, "model")), f"performance_{split}", name="performance")
+        with right, tile("errors"):
+            tile_head("Compare missed severe accidents and false alarms")
+            st.caption("Both use 10,000 evaluated accidents as the denominator · lower is better")
+            field, asc = sort_buttons("sort_errors", {c: label for c, label, *_ in compare.ERRORS}, ("missed_per_10000", True))
+            chart(compare.errors(ordered(data, field, asc, "model")), f"errors_{split}", name="errors")
+        left, right = st.columns(2, gap="medium")
+        with left, tile("roc"):
+            tile_head("ROC curves across score thresholds")
+            st.caption("Ranking quality across saved score cutoffs. The diagonal represents chance.")
+            roc_chart(run, split, models)
+        with right, tile("cost"):
+            tile_head("Training time and macro-F1")
+            st.caption("Linear axes start at zero. One observed fit per candidate; this is not a controlled speed benchmark.")
+            candidates = data[~data.refit]
+            if candidates.empty:
+                st.info("The refit uses more training rows, so its fitting time is excluded from this comparison.")
+            else:
+                chart(compare.cost(candidates), f"cost_{split}", name="cost")
+            if data.refit.any():
+                st.caption("The refit is excluded here because it was trained on the larger development set.")
     with st.expander("Metrics and counts for the checked models"):
         columns = ["model", "macro_f1", "balanced_accuracy", "roc_auc_more_severe_3_4", "accuracy", "recall", "precision", "tp", "fn", "fp", "tn"]
         st.dataframe(data[[c for c in columns if c in data]], hide_index=True, width="stretch")

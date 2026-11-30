@@ -37,7 +37,7 @@ if st.query_params.get("workspace") not in (*VIEWS, None):
     st.query_params["workspace"] = VIEWS[0]
 if st.query_params.get("split") == "Chronological test":
     st.query_params["split"] = "Future-period test"
-for key in (ml.SPLIT, ml.MODELS, ml.FEATURE, ml.RECORD):
+for key in (ml.SPLIT, ml.MODELS, ml.FEATURE, ml.RECORD, ml.EVALUATION_VIEW, ml.EXPLANATION_VIEW):
     if key in st.session_state:
         st.session_state[key] = st.session_state[key]
 

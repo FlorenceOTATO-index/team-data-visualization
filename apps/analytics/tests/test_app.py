@@ -145,6 +145,71 @@ class ModelComparisons(unittest.TestCase):
                 np.testing.assert_allclose(trace.x, data[column])
 
 
+class ChartInteractions(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.baseline = load_run(ROOT/"data/ml_binary", ROOT/"data/processed/cleaning_log.json")
+
+    def test_zero_based_cost_and_visible_refit_scores(self):
+        from model import chart_data as cd, comparison as plots
+        from model.data import FROM_FIT
+        data = cd.comparison(self.baseline, FROM_FIT, cd.entries(self.baseline, FROM_FIT))
+        figure = plots.cost(data[~data.refit])
+        self.assertEqual(figure.layout.xaxis.type, "linear")
+        self.assertEqual(figure.layout.xaxis.range[0], 0)
+        self.assertEqual(tuple(figure.layout.yaxis.range), (0, 1))
+        refit = data[data.refit]
+        self.assertEqual(len(refit), 1)
+        for trace, (column, _, color) in zip(plots.performance(refit).data, plots.METRICS):
+            self.assertTrue(np.isfinite(trace.x).all())
+            self.assertGreater(trace.x[0], 0)
+            self.assertAlmostEqual(trace.x[0], refit[column].iloc[0])
+            self.assertEqual(trace.marker.color, color)
+            self.assertIsNone(trace.marker.pattern.shape)
+
+    def test_sorting_every_comparison_series_preserves_values(self):
+        from model import chart_data as cd, comparison as plots
+        from model.controls import ordered
+        from model.data import FROM_FIT
+        original = cd.comparison(self.baseline, FROM_FIT, cd.entries(self.baseline, FROM_FIT))
+        for column in [c for c, *_ in (*plots.METRICS, *plots.ERRORS)]:
+            for asc in (True, False):
+                data = ordered(original, column, asc, "model")
+                self.assertEqual(data[column].tolist(), sorted(original[column], reverse=not asc))
+                self.assertEqual(data.set_index("model").to_dict(), original.set_index("model").to_dict())
+
+    def test_sorted_contributions_reconstruct_every_record(self):
+        from model import explain as ex, figures as fg
+        from model.controls import ordered
+        e = ex.load_explain(ROOT/"data/ml_binary", self.baseline)
+        for rec in ex.records(e).itertuples():
+            steps = ex.waterfall(e, rec.row_id)
+            for field in ("contribution", "magnitude"):
+                for asc in (True, False):
+                    data = ordered(steps.assign(magnitude=steps.contribution.abs()), field, asc, "label")
+                    self.assertAlmostEqual(e.base_value + data.contribution.sum(), rec.p, places=6)
+                    fig = fg.fig_contributions(data)
+                    self.assertEqual(tuple(fig.layout.xaxis.range), (-100, 100))
+                    np.testing.assert_allclose(fig.data[0].x, data.contribution*100)
+
+    def test_roc_click_inspects_only_the_roc_chart(self):
+        from unittest.mock import patch
+        from model import dashboard as view, chart_data as cd, comparison as plots
+        from model.data import VALIDATION
+        models = ["Random Forest", "XGBoost"]
+        state = {"models": models.copy(), "roc": {"selection": {"points": [
+            {"customdata": "XGBoost", "x": .1, "y": .6}]}}}
+        with patch.object(view.st, "session_state", state):
+            view._on_roc_select("roc", VALIDATION)
+        self.assertEqual(state["models"], models)
+        self.assertEqual(state["_roc_inspection"], (VALIDATION, "XGBoost", .1, .6))
+        fig = plots.roc(cd.roc_curves(self.baseline, VALIDATION, models), cd.roc_auc_table(self.baseline, VALIDATION, models), "XGBoost")
+        self.assertEqual(fig.layout.clickmode, "event+select")
+        curves = {t.name: t for t in fig.data[1:]}
+        self.assertGreater(curves["XGBoost"].line.width, curves["Random Forest"].line.width)
+        self.assertEqual(curves["XGBoost"].customdata[0], "XGBoost")
+
+
 class Navigation(unittest.TestCase):
     @staticmethod
     def choose(app, models):
@@ -164,11 +229,11 @@ class Navigation(unittest.TestCase):
         self.assertEqual(len(at.multiselect), 0)
         self.assertEqual({widget.label for widget in at.checkbox}, {"Select all models", "Random Forest", "XGBoost", "HistGradientBoosting", "Logistic Regression", "Support Vector Machine", "SGDClassifier"})
         self.assertEqual(len(at.selectbox), 0)
-        self.assertEqual(len(at.get("plotly_chart")), 10)
+        self.assertEqual(len(at.get("plotly_chart")), 4)
         chosen = ["Random Forest", "XGBoost"]
         self.choose(at, chosen)
         self.assertFalse(at.exception)
-        self.assertEqual(len(at.get("plotly_chart")), 6)
+        self.assertEqual(len(at.get("plotly_chart")), 4)
         specs = self.charts(at)
         by_name = {s["layout"]["meta"]["chart"]: s for s in specs}
         for name in ("performance", "errors"):
@@ -180,6 +245,32 @@ class Navigation(unittest.TestCase):
         for removed in ("Pipeline rule pick", "Team benchmark pick", "EVIDENCE TO DECISIONS", "RAPIDS & EDA"):
             self.assertNotIn(removed, visible)
 
+    def test_sort_buttons_change_the_shared_category_order(self):
+        from streamlit.testing.v1 import AppTest
+        from model import chart_data as cd, explain as ex, finetune as ft
+        from model.data import VALIDATION
+        at = AppTest.from_file(str(ROOT/"app.py")).run(timeout=30)
+        run = load_run(ROOT/"data/ml_binary", ROOT/"data/processed/cleaning_log.json")
+        at.button(key="sort_performance_roc_auc_more_severe_3_4_True").click().run()
+        data = cd.comparison(run, VALIDATION, run.models)
+        spec = next(s for s in self.charts(at) if s["layout"]["meta"]["chart"] == "performance")
+        self.assertEqual(spec["layout"]["yaxis"]["categoryarray"], data.sort_values("roc_auc_more_severe_3_4").model.tolist())
+        at.button_group(key="workspace").set_value("RF explanations").run()
+        at.button(key="sort_importance_impurity_True").click().run()
+        e = ex.load_explain(ROOT/"data/ml_binary", run)
+        data = ex.importance_rows(e, e.feature_names[0]).sort_values("impurity")
+        self.assertEqual(self.charts(at)[0]["layout"]["yaxis"]["categoryarray"], data.label.tolist())
+        at.button_group(key="explanation_view").set_value("Individual record").run()
+        at.button(key="sort_record_contribution_True").click().run()
+        self.assertFalse(at.exception)
+        at.button_group(key="workspace").set_value("RF fine-tuning").run()
+        at.button(key="sort_tuning_before_True").click().run()
+        t = ft.load_tuning(ROOT/"data/rf_tuning/d2b676d", run)
+        data = ft.tuning_bars(t)
+        expected = data[data.variant == "before"].sort_values("value").metric.tolist()
+        self.assertEqual(self.charts(at)[0]["layout"]["yaxis"]["categoryarray"], expected)
+        self.assertFalse(at.exception)
+
     def test_navigation_cohorts_and_empty_selection(self):
         from streamlit.testing.v1 import AppTest
         from model.data import FROM_FIT, VALIDATION
@@ -187,7 +278,11 @@ class Navigation(unittest.TestCase):
         self.choose(at, ["Random Forest", "XGBoost"])
         at.button_group(key="workspace").set_value("RF explanations").run()
         self.assertFalse(at.exception)
-        self.assertEqual(len(at.get("plotly_chart")), 3)
+        self.assertEqual(len(at.get("plotly_chart")), 2)
+        at.button_group(key="explanation_view").set_value("Individual record").run()
+        self.assertFalse(at.exception)
+        self.assertEqual(len(at.get("plotly_chart")), 1)
+        self.assertEqual(self.charts(at)[0]["layout"]["xaxis"]["range"], [-100, 100])
         at.button_group(key="workspace").set_value("RF fine-tuning").run()
         self.assertFalse(at.exception)
         self.assertEqual(len(at.get("plotly_chart")), 3)
@@ -198,8 +293,15 @@ class Navigation(unittest.TestCase):
         self.assertIn("Random Forest (refit)", [widget.label for widget in at.checkbox])
         self.choose(at, ["Random Forest (refit)"])
         self.assertFalse(at.exception)
-        self.assertEqual(len(at.get("plotly_chart")), 4)
+        self.assertEqual(len(at.get("plotly_chart")), 3)
         self.assertNotIn("cost", [s["layout"]["meta"]["chart"] for s in self.charts(at)])
+        at.button_group(key="evaluation_view").set_value("Confusion matrices").run()
+        self.assertFalse(at.exception)
+        self.assertEqual(len(at.get("plotly_chart")), 1)
+        matrix = self.charts(at)[0]
+        self.assertEqual(matrix["layout"]["height"], 260)
+        self.assertEqual(matrix["data"][0]["zmin"], 0)
+        self.assertEqual(matrix["data"][0]["zmax"], 1)
         at.button_group(key="split").set_value(VALIDATION).run()
         self.assertFalse(at.exception)
         self.assertEqual([widget.label for widget in at.checkbox if widget.value], [])
