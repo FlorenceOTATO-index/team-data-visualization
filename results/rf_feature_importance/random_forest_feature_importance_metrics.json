@@ -1,11 +1,12 @@
 {
-  "model": "Random Forest",
+  "model": "GPU Random Forest",
   "target": "Severity 1-2 versus Severity 3-4",
-  "train_rows": 6248916,
-  "test_rows": 1361783,
-  "fit_seconds": 156.48222390003502,
-  "accuracy": 0.7770635997071487,
-  "balanced_accuracy": 0.636064922271433,
-  "macro_f1": 0.5315953283424236,
-  "roc_auc_more_severe": 0.7324013908696154
+  "sample_fraction_per_split": 0.1,
+  "train_rows": 624891,
+  "test_rows": 136178,
+  "fit_seconds": 6.3705087848939,
+  "accuracy": 0.8979644289092218,
+  "balanced_accuracy": 0.5668211046996344,
+  "macro_f1": 0.5602261456422091,
+  "roc_auc_more_severe": 0.7113247702921226
 }
