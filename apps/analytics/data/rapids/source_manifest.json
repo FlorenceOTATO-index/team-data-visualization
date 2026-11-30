@@ -1,0 +1,239 @@
+{
+  "created_utc": "2026-11-29T09:52:30.541127+00:00",
+  "source_commit": "45f256f189bcb75edc34739c2687f09ea02a0f9c",
+  "source_path": "data/processed/us_accidents_clean",
+  "rows": 7610699,
+  "columns": 79,
+  "selected_columns": [
+    "Severity",
+    "Start_Time",
+    "Start_Hour",
+    "Start_DayOfWeek",
+    "State",
+    "Weather_Group",
+    "Temperature(F)",
+    "Visibility(mi)",
+    "Event_Key"
+  ],
+  "parts": [
+    {
+      "name": "part_000.parquet",
+      "bytes": 21667813,
+      "rows": 249956,
+      "sha256": "e68196fb4ca1bac7865afcabb71c77644ce0c90d44e5bddf5b50b1a97d266b47",
+      "git_blob_sha1": "d5d266a345ab4556a8a7dc387b2be82fde6696a0"
+    },
+    {
+      "name": "part_001.parquet",
+      "bytes": 22089011,
+      "rows": 249942,
+      "sha256": "1dd4f19cf3b08b53a33ece3fe8c78cdc77644f2e554fe43081d36b1aedc7b1d3",
+      "git_blob_sha1": "7fdd98edadcc1c7b1291e07bb6a9ba276888f10c"
+    },
+    {
+      "name": "part_002.parquet",
+      "bytes": 24979078,
+      "rows": 249825,
+      "sha256": "ef55feab0a4da4966fd31001678cfd64e11ac32fcda7274914bd3ae627df5abc",
+      "git_blob_sha1": "e243497bbf75601e643b8f03eafb2129e6c6d8be"
+    },
+    {
+      "name": "part_003.parquet",
+      "bytes": 24629616,
+      "rows": 249799,
+      "sha256": "1e5460df12e663f0b5214c1038e0aa4549a1bc777ca939a0ae297bdf3dcd8bcb",
+      "git_blob_sha1": "d434defa5c8dcb5d3e0f06c64fbca95bc0ebe996"
+    },
+    {
+      "name": "part_004.parquet",
+      "bytes": 24039881,
+      "rows": 249802,
+      "sha256": "b57eb6445c78a175119c7e6e3528087c2c9a242617af2af1e7909ffff400f5d7",
+      "git_blob_sha1": "210110a6df2cc69eded21e28d43f6509a6a0bba8"
+    },
+    {
+      "name": "part_005.parquet",
+      "bytes": 24111113,
+      "rows": 249813,
+      "sha256": "e2ee3e9a48bb0adefc510a03aaa8b245667464b89c2f02f77f32bf9ed4b05334",
+      "git_blob_sha1": "248372f8206d8cb60ef224e3079f18ef3bd98aa9"
+    },
+    {
+      "name": "part_006.parquet",
+      "bytes": 24055731,
+      "rows": 249881,
+      "sha256": "eaa002d4e16256367291c709e1ffa28a80763cc9e3091b58a21f181cf53f6fbc",
+      "git_blob_sha1": "e7b9f8efb4f6b66298ec27025a8935074739522d"
+    },
+    {
+      "name": "part_007.parquet",
+      "bytes": 23813035,
+      "rows": 249894,
+      "sha256": "3da5a6c64715e2309d354a5c6b5216e8a62b578cd254d4f1f9581ad36a7bc60e",
+      "git_blob_sha1": "169004aa4bf9ac07f097ee3cd2cb2748a2dc323e"
+    },
+    {
+      "name": "part_008.parquet",
+      "bytes": 23904688,
+      "rows": 249870,
+      "sha256": "44891e2cba8b0e12e6bb84f7b2d997b7cc4727a1ebf52f02cd809eee1d36800d",
+      "git_blob_sha1": "c4c7387615bc0ec04288fa3937132297c4bc59da"
+    },
+    {
+      "name": "part_009.parquet",
+      "bytes": 23713098,
+      "rows": 249646,
+      "sha256": "8c9fa6af549edc4e06073545a98fb58f51786358f6a9d1aa057490b7682af0ac",
+      "git_blob_sha1": "15881f76ca91673fc8ade98b25df6b96c0439ea6"
+    },
+    {
+      "name": "part_010.parquet",
+      "bytes": 23240009,
+      "rows": 249687,
+      "sha256": "9191389209bd2fcf3f5aaee1546b4aadfc00ec59f1bbd93a67d1a61d52089a12",
+      "git_blob_sha1": "04293069d0bcb61a3cd8d5bd1e6e6146ddc91f7f"
+    },
+    {
+      "name": "part_011.parquet",
+      "bytes": 23203698,
+      "rows": 249809,
+      "sha256": "048a4365046303411ec1a0da8476f6bedf734f130f47c14ed642531b6b13e6d3",
+      "git_blob_sha1": "6308fe112f85c407a807080ea01dcd61c28ad29e"
+    },
+    {
+      "name": "part_012.parquet",
+      "bytes": 23268893,
+      "rows": 249927,
+      "sha256": "303f65863494bb219b66b5eeb1dff2277031b1dd11a68bdd86b3d8beb2698c73",
+      "git_blob_sha1": "665adbde3bedea1c717644ce6806ee79549ef016"
+    },
+    {
+      "name": "part_013.parquet",
+      "bytes": 23301574,
+      "rows": 249305,
+      "sha256": "a77156f99b87eb5ed20ab3c12a67d3e180fbeaa9e4c0ff8169820689fa926cf4",
+      "git_blob_sha1": "b98ab8aae14036a3247c490d82d77f750779bac0"
+    },
+    {
+      "name": "part_014.parquet",
+      "bytes": 27158283,
+      "rows": 248401,
+      "sha256": "196af4c1562773b788240f205866e6105473369a2c4f59957ed13cd59acdf007",
+      "git_blob_sha1": "e0cbda24b30d33dcaed5f72e944a8c355fb0b48b"
+    },
+    {
+      "name": "part_015.parquet",
+      "bytes": 32461512,
+      "rows": 249709,
+      "sha256": "e48c98551fcd1ba81d62f49fe6022d18c68a5927ac5c4dc0408c199b4cf7cbe7",
+      "git_blob_sha1": "a750195e1bf3a0a9e695a4de0f05118b2cd23095"
+    },
+    {
+      "name": "part_016.parquet",
+      "bytes": 32357492,
+      "rows": 248951,
+      "sha256": "41ac3aca16d6f38931b88dce6b01e8c209a048ee56de9b1b55e68da903f11417",
+      "git_blob_sha1": "6f758362c0abeb41888b3ce7035cec77955b790c"
+    },
+    {
+      "name": "part_017.parquet",
+      "bytes": 32209958,
+      "rows": 247683,
+      "sha256": "a411384492a151317f5547642109ac940c3233d0d27c07944f867fedd01e0578",
+      "git_blob_sha1": "bbfd33ff3ae50d5b44931e0bf02d1edd88a772c7"
+    },
+    {
+      "name": "part_018.parquet",
+      "bytes": 32162654,
+      "rows": 247274,
+      "sha256": "101b984ce5df43ae20b0334580acf98d3fb46218628d365faba6113a4fc3364f",
+      "git_blob_sha1": "56b13bae6beec83352cc3b8d95539567de1325ca"
+    },
+    {
+      "name": "part_019.parquet",
+      "bytes": 32084546,
+      "rows": 246542,
+      "sha256": "c66cf0e6ef00b29e61e36005f3d6aa5583db746cf2dab8f1b962f5f4d4367f16",
+      "git_blob_sha1": "12ef609296d9d4a57f9afb9bce23e60c17021bab"
+    },
+    {
+      "name": "part_020.parquet",
+      "bytes": 31963758,
+      "rows": 245602,
+      "sha256": "55e113030a358b973b65d65750107bf7676df60abf62771e4b2a9cfcda801736",
+      "git_blob_sha1": "62bcb5a4d06a37818de01885f8b8dd3fb37a737c"
+    },
+    {
+      "name": "part_021.parquet",
+      "bytes": 32451905,
+      "rows": 246628,
+      "sha256": "34f5cafd8b73322b64d381f4f68f44805189fb3cbef2e000ae9a992e07db8dd3",
+      "git_blob_sha1": "00d40aeb84c42041c3d26ce312df989a8eaff0e5"
+    },
+    {
+      "name": "part_022.parquet",
+      "bytes": 32303262,
+      "rows": 248880,
+      "sha256": "310cf6464fe83b4802307190f8226d9bd7e1d0fe0177c1a7e19dce0d51967ba2",
+      "git_blob_sha1": "4a98dbf903fa72551dd98690d130123442e86977"
+    },
+    {
+      "name": "part_023.parquet",
+      "bytes": 32093982,
+      "rows": 246866,
+      "sha256": "e34fcafc2f682240d434019bde46ec61c79169d457793a9149277db8435f6001",
+      "git_blob_sha1": "db5e4f8d6702c5ebcb5c5ffdab44b3f846e37f6c"
+    },
+    {
+      "name": "part_024.parquet",
+      "bytes": 31832319,
+      "rows": 244718,
+      "sha256": "2819956bbb2aa2d2bc46afff7c7aed35f60273072da1dd98018d1f961a584626",
+      "git_blob_sha1": "19b7d04e47d03d7387113862c6bef781bfc08d44"
+    },
+    {
+      "name": "part_025.parquet",
+      "bytes": 30389746,
+      "rows": 245537,
+      "sha256": "1434e012533f9d471379a14645297a6f4cb1fdc8d8c87f5c5eda21fba9cc01d3",
+      "git_blob_sha1": "dc4a590c2df3f9f468e3309e4b10f6135696797f"
+    },
+    {
+      "name": "part_026.parquet",
+      "bytes": 30491050,
+      "rows": 245983,
+      "sha256": "c7095c5843297e9d30ce7037ffce9ffafef80d3708556d4b397d0db2d88af2fb",
+      "git_blob_sha1": "5fb20873bbc35d1636609e770a19304a65e9e3f1"
+    },
+    {
+      "name": "part_027.parquet",
+      "bytes": 20194210,
+      "rows": 182967,
+      "sha256": "b0b8d5d5d405ed4070a546e917edce10138bbb931a0985d85fd39c4020332071",
+      "git_blob_sha1": "4fd19b3c1c5168bce0486d0ce1c6a2b14f52ce64"
+    },
+    {
+      "name": "part_028.parquet",
+      "bytes": 21410233,
+      "rows": 242073,
+      "sha256": "91f112ff141b2c77fd35fa59c50aa2949a989fbb0ec230c0b584adab509904ba",
+      "git_blob_sha1": "051b885ea16fc491c47c94cf22c41b57b0819f57"
+    },
+    {
+      "name": "part_029.parquet",
+      "bytes": 22437864,
+      "rows": 248701,
+      "sha256": "19d3217b242e9eadbb90a3078841c0c764eddcdb395487cafe7e05b90f44e0a3",
+      "git_blob_sha1": "fdd3c15a0242ddad04476316cdf2c4d2d27ac515"
+    },
+    {
+      "name": "part_030.parquet",
+      "bytes": 21941302,
+      "rows": 227028,
+      "sha256": "4224464f4c5288d5e2c6fc052e2355d178d23f37272bf22ecd94a71bd096e355",
+      "git_blob_sha1": "3e7454a503754294c493a0f48244609ffaa0212d"
+    }
+  ],
+  "row_order": "Lexicographically sorted part names; physical row order within each part.",
+  "dataset_digest": "71fd59970f054ccdd3c6cf973b88eb3f603ed4e6cc2de0d046cc4aa8ae88a88a"
+}

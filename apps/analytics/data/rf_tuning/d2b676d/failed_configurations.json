@@ -1,0 +1,23 @@
+[
+  {
+    "stage": "randomized",
+    "n_estimators": 50,
+    "max_depth": 24,
+    "min_samples_leaf": 1,
+    "max_features": 1.0
+  },
+  {
+    "stage": "randomized",
+    "n_estimators": 100,
+    "max_depth": 24,
+    "min_samples_leaf": 10,
+    "max_features": 1.0
+  },
+  {
+    "stage": "randomized",
+    "n_estimators": 150,
+    "max_depth": 20,
+    "min_samples_leaf": 1,
+    "max_features": 1.0
+  }
+]

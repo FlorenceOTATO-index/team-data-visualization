@@ -1,0 +1,79 @@
+{
+  "created_utc": "2026-11-30T01:19:26Z",
+  "selected_model": "Random Forest",
+  "selection_rule": "pipeline: highest validation macro_f1 (ml_baseline_pipeline.py)",
+  "pipeline_args": [
+    "--data-path",
+    "[run-directory]",
+    "--stats-path",
+    "[run-directory]",
+    "--out-dir",
+    "[run-directory]"
+  ],
+  "note": "Objects captured from the unmodified team pipeline via a build_models() wrapper; unpickling needs code/scripts on sys.path (XGBSeverityClassifier).",
+  "models": [
+    {
+      "model": "Random Forest",
+      "role": "candidate_from_fit",
+      "training_rows": 5311578,
+      "path": "candidate_random_forest.joblib",
+      "bytes": 3202850063,
+      "sha256": "19e12b39b87993913406a47c8d27c6fc524d47903835aaea6320da96fb5482b9",
+      "dump_seconds": 4.3
+    },
+    {
+      "model": "HistGradientBoosting",
+      "role": "candidate_from_fit",
+      "training_rows": 5311578,
+      "path": "candidate_histgradientboosting.joblib",
+      "bytes": 676510,
+      "sha256": "01f0430ebdbddb36b4da6820617da5babf8ff91ac0ba45148817ad95e65dae00",
+      "dump_seconds": 0.0
+    },
+    {
+      "model": "SGDClassifier",
+      "role": "candidate_from_fit",
+      "training_rows": 5311578,
+      "path": "candidate_sgdclassifier.joblib",
+      "bytes": 8560,
+      "sha256": "57d9e7f574568fe0e17027eae3cb6a72b5ad2c0bf6437abf62e137b2f1195abc",
+      "dump_seconds": 0.0
+    },
+    {
+      "model": "XGBoost",
+      "role": "candidate_from_fit",
+      "training_rows": 5311578,
+      "path": "candidate_xgboost.joblib",
+      "bytes": 2566690,
+      "sha256": "1c68995cdde533af3968f8698275627bd67de8028c418d5280a03063191779b8",
+      "dump_seconds": 0.0
+    },
+    {
+      "model": "Logistic Regression",
+      "role": "candidate_from_fit",
+      "training_rows": 5311578,
+      "path": "candidate_logistic_regression.joblib",
+      "bytes": 8318,
+      "sha256": "72cdb0516bbcd6e54bca750e10ed50e3c8dbc0d3adc36ca87d894d1651053424",
+      "dump_seconds": 0.0
+    },
+    {
+      "model": "Support Vector Machine",
+      "role": "candidate_from_fit",
+      "training_rows": 5311578,
+      "path": "candidate_support_vector_machine.joblib",
+      "bytes": 8186,
+      "sha256": "16e8c230ab1927594cda6b9d55b524ea3e6f39379b143b8e016ffd409eb77c9f",
+      "dump_seconds": 0.0
+    },
+    {
+      "model": "Random Forest",
+      "role": "selected_refit",
+      "training_rows": 6248916,
+      "path": "selected_refit_random_forest.joblib",
+      "bytes": 3522285903,
+      "sha256": "3fb02740309d4c80f78c73b62971c097ec8599e2587ba39b0e9ea3cb183d831c",
+      "dump_seconds": 4.4
+    }
+  ]
+}

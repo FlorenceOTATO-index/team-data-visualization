@@ -1,0 +1,10 @@
+{
+  "finished_utc": "2026-11-29T09:55:29.600897+00:00",
+  "run_fingerprint": "435848094943d80ecda1971d1a541d285298a3ad0a2c52378230ea0f6dd06f12",
+  "status": "passed",
+  "benchmark_cases": 18,
+  "raw_timings": 108,
+  "cpu_gpu_correctness_checks": 18,
+  "full_data_record_count": 7610699,
+  "validated_utc": "2026-11-29T09:55:29.600184+00:00"
+}

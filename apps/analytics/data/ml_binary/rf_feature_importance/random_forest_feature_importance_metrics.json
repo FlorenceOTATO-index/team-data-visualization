@@ -1,0 +1,12 @@
+{
+  "model": "GPU Random Forest",
+  "target": "Severity 1-2 versus Severity 3-4",
+  "sample_fraction_per_split": 0.1,
+  "train_rows": 624891,
+  "test_rows": 136178,
+  "fit_seconds": 6.3705087848939,
+  "accuracy": 0.8979644289092218,
+  "balanced_accuracy": 0.5668211046996344,
+  "macro_f1": 0.5602261456422091,
+  "roc_auc_more_severe": 0.7113247702921226
+}

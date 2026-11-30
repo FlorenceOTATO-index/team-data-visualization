@@ -2,6 +2,10 @@
 
 SJSU DATA 230 — Data Visualization Group Project
 
+## Final analytics application
+
+The self-contained [Streamlit analytics app](apps/analytics/README.md) combines validated RAPIDS CPU/GPU experiments, coordinated EDA, binary model evaluation, Random Forest explanations and completed GPU tuning. Start it with `apps/analytics/start.command`; raw data and a GPU are not required. The app guide includes a sparse-clone option that avoids downloading the large historical dataset.
+
 This project explores patterns in the U.S. Accidents dataset through exploratory data analysis (EDA), interactive visualizations, and a preliminary
 machine-learning plan. The project focuses on identifying how accident severity varies across time, location, weather, road, and environmental conditions.
 

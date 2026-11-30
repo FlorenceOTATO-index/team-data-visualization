@@ -1,0 +1,2 @@
+model,split,seconds,accuracy,balanced_accuracy,macro_f1,weighted_f1,hard_label_rmse,expected_severity_rmse,log_loss,roc_auc_macro_ovr,roc_auc_less_severe_1_2,roc_auc_more_severe_3_4
+Random Forest,chronological_test_refit,216.42879070690833,0.6935928852100518,0.6442515422818975,0.49400525579488236,0.7764152627605466,0.5535405267818683,0.4278909245285754,0.5315801135164341,0.716610560046532,0.7166105600414031,0.716610560046532

@@ -1,0 +1,34 @@
+{
+  "accuracy": 0.9064344319175669,
+  "balanced_accuracy": 0.5567835120239314,
+  "macro_f1": 0.5565829478421738,
+  "more_severe_recall": 0.1633291119202153,
+  "roc_auc": 0.699073658618818,
+  "rmse": 0.3058848935178609,
+  "model": "GPU Random Forest",
+  "target": "Severity 1-2 versus Severity 3-4",
+  "train_rows": 6248916,
+  "chronological_test_rows": 1361783,
+  "fit_seconds": 111.16470994200017,
+  "cv_folds": 5,
+  "selected_features": [
+    "Road_Type",
+    "Pressure(in)",
+    "Temperature(F)",
+    "Wind_Speed(mph)",
+    "Humidity(%)",
+    "Start_Hour",
+    "State",
+    "Wind_Direction",
+    "Start_DayOfWeek",
+    "Traffic_Signal",
+    "Crossing",
+    "Weather_Group"
+  ],
+  "best_params": {
+    "n_estimators": 100,
+    "max_depth": 16,
+    "min_samples_leaf": 10,
+    "max_features": 1.0
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "finished_utc": "2026-11-30T02:24:50Z",
+  "pipeline_exit": 0,
+  "benchmark_exit": 0,
+  "rf_importance_exit": 0,
+  "shap_selected_refit_exit": 0,
+  "shap_benchmark_candidate_exit": -1,
+  "source_commit": "acaf559cf9500c5a3198e9b6ddc8bc213ef922f1"
+}
