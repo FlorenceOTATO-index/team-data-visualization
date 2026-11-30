@@ -1,25 +1,31 @@
-"""Industrial GPU Random Forest training with chronological CV and tuning.
+"""GPU Random Forest tuning with chronological CV (binary severity target).
 
 Target:
     Original Severity 1--2 -> 0 (less severe)
     Original Severity 3--4 -> 1 (more severe)
 
 The script:
-    1. Uses the selected 12 onset-time features.
-    2. Keeps the future chronological holdout untouched.
-    3. Performs five expanding chronological validation folds.
-    4. Runs randomized hyperparameter search.
-    5. Runs a focused search around the best randomized configuration.
-    6. Refits the selected GPU Random Forest on all chronological training rows.
-    7. Evaluates once on the future holdout.
+    1. Loads the 12 selected onset-time features one parquet part at a time, so host
+       memory stays low (free Colab has 12.7 GB).
+    2. Keeps the future chronological holdout untouched until the end.
+    3. Runs five expanding chronological validation folds on the training period.
+    4. Runs a randomized search, then a focused search around the best configuration.
+    5. Refits the best configuration on all training rows and evaluates it once on the
+       holdout, next to an untuned reference forest (cuML defaults) on the same data.
 
-Run from the repository root:
-    python scripts/rf_selected_features_tuning.py
+Resume: every finished fold is appended to `fold_progress.jsonl` in --out-dir, and
+running the same command again continues from there. A fold that was started twice and
+never finished (the process was killed, for example out of memory) marks its
+configuration as failed; the search continues without it and the failure is reported.
+
+Run from the repository root on one GPU:
+    python scripts/ml_random_forest.py --out-dir <folder>
 """
 
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import pickle
 import sys
@@ -60,6 +66,7 @@ CLASS_NAMES = ["less_severe_1_2", "more_severe_3_4"]
 DATA_PATH = Path("data/processed/us_accidents_clean")
 STATS_PATH = Path("data/processed/imputation_stats.csv")
 OUT_DIR = Path("results/rf_selected_features_tuning")
+MAX_ATTEMPTS = 2
 
 SELECTED_FEATURES = [
     "Road_Type",
@@ -75,6 +82,10 @@ SELECTED_FEATURES = [
     "Crossing",
     "Weather_Group",
 ]
+PARAM_NAMES = ["n_estimators", "max_depth", "min_samples_leaf", "max_features"]
+METRIC_NAMES = ["accuracy", "balanced_accuracy", "macro_f1", "more_severe_recall", "roc_auc", "rmse"]
+# cuML RandomForestClassifier defaults: the "before tuning" reference.
+UNTUNED_PARAMS = {"n_estimators": 100, "max_depth": 16, "min_samples_leaf": 1, "max_features": "sqrt"}
 
 
 def binary_severity(y):
@@ -91,22 +102,59 @@ def to_numpy(value):
     return np.asarray(value)
 
 
+def free_gpu():
+    gc.collect()
+    cp.get_default_memory_pool().free_all_blocks()
+
+
+def load_frame(data_path, stats):
+    """Selected features, binary label and split for every row, built part by part.
+
+    build_model_frame works row by row (imputation uses the train-fitted stats file), so
+    building it per part gives the same values as on the full table at a fraction of the
+    memory. Rows keep the order of the parts, as uc.load_clean would return them.
+    """
+    columns = list(
+        dict.fromkeys(uc.feature_columns() + ["Start_Month", "Severity", "Split_Time", "Start_Time"])
+    )
+    parts = []
+    for path in sorted(Path(data_path).glob("part_*.parquet")):
+        raw = uc._load_parts([path], columns)
+        X, y = uc.build_model_frame(raw, stats)
+        part = X[SELECTED_FEATURES].copy()
+        part["y"] = binary_severity(y)
+        part["Split_Time"] = raw["Split_Time"].astype(str).to_numpy()
+        part["Start_Time"] = raw["Start_Time"].to_numpy()
+        parts.append(part)
+        del raw, X, y
+    if not parts:
+        raise SystemExit(f"No part_*.parquet files in {data_path}")
+    # Categories differ between parts, so categorical columns become object columns here;
+    # the ordinal encoder below sorts the values either way.
+    frame = pd.concat(parts, ignore_index=True)
+    del parts
+    gc.collect()
+    return frame.sort_values("Start_Time").reset_index(drop=True)
+
+
 def make_model(params, seed):
     """Create one cuML Random Forest with a parameter dictionary."""
+    max_features = params["max_features"]
     return RandomForestClassifier(
         n_estimators=int(params["n_estimators"]),
         max_depth=int(params["max_depth"]),
         min_samples_leaf=int(params["min_samples_leaf"]),
-        max_features=float(params["max_features"]),
+        max_features=max_features if isinstance(max_features, str) else float(max_features),
         n_streams=4,
         random_state=seed,
     )
 
 
 def evaluate_model(model, X, y):
-    predictions = to_numpy(model.predict(X)).astype(np.int8)
+    """Metrics and more-severe probabilities; the label is probability > 0.5."""
     probabilities = to_numpy(model.predict_proba(X))[:, 1]
-    return {
+    predictions = (probabilities > 0.5).astype(np.int8)
+    metrics = {
         "accuracy": accuracy_score(y, predictions),
         "balanced_accuracy": balanced_accuracy_score(y, predictions),
         "macro_f1": f1_score(y, predictions, average="macro"),
@@ -114,6 +162,7 @@ def evaluate_model(model, X, y):
         "roc_auc": roc_auc_score(y, probabilities),
         "rmse": float(mean_squared_error(y, predictions) ** 0.5),
     }
+    return metrics, predictions, probabilities
 
 
 def selection_key(row):
@@ -127,40 +176,65 @@ def selection_key(row):
     )
 
 
-def run_cv(params, X, y, splitter, seed, stage):
-    fold_rows = []
-    for fold, (train_idx, valid_idx) in enumerate(splitter.split(X), start=1):
+def fold_key(params, fold):
+    return tuple(float(params[name]) for name in PARAM_NAMES) + (int(fold),)
+
+
+def read_progress(path):
+    """Finished folds by key, and how often each fold was started."""
+    done, attempts = {}, {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            row = json.loads(line)
+            key = fold_key(row, row["fold"])
+            if row["status"] == "done":
+                done[key] = row
+            else:
+                attempts[key] = attempts.get(key, 0) + 1
+    return done, attempts
+
+
+def log_progress(path, row):
+    with path.open("a") as file:
+        file.write(json.dumps(row, default=float) + "\n")
+
+
+def run_cv(params, X, y_gpu, y, folds, seed, progress, done, attempts):
+    """Cross-validate one configuration; returns its fold rows, or None if it failed."""
+    rows = []
+    for fold, (train, valid) in enumerate(folds, start=1):
+        key = fold_key(params, fold)
+        if key in done:
+            rows.append(done[key])
+            continue
+        if attempts.get(key, 0) >= MAX_ATTEMPTS:
+            print(f"  fold {fold} was killed {MAX_ATTEMPTS} times: configuration failed", flush=True)
+            return None
+        log_progress(progress, {"status": "started", "fold": fold, **params})
         model = make_model(params, seed + fold)
         start = time.perf_counter()
-        model.fit(X[train_idx], cp.asarray(y[train_idx]))
+        model.fit(X[train], y_gpu[train])
         fit_seconds = time.perf_counter() - start
-        metrics = evaluate_model(model, X[valid_idx], y[valid_idx])
-        fold_rows.append(
-            {
-                "stage": stage,
-                "fold": fold,
-                **params,
-                "fit_seconds": fit_seconds,
-                **metrics,
-            }
-        )
+        metrics, _, _ = evaluate_model(model, X[valid], y[valid])
         del model
-        cp.get_default_memory_pool().free_all_blocks()
+        free_gpu()
+        row = {"status": "done", "fold": fold, **params, "fit_seconds": fit_seconds, **metrics}
+        log_progress(progress, row)
+        done[key] = row
+        rows.append(row)
+        print(f"  fold {fold}: macro-F1 {metrics['macro_f1']:.4f}, fit {fit_seconds:.0f} s", flush=True)
+    return rows
 
-    fold_frame = pd.DataFrame(fold_rows)
-    summary = {
+
+def summarize(rows, stage):
+    frame = pd.DataFrame(rows)
+    return {
         "stage": stage,
-        **params,
-        "folds": len(fold_frame),
-        "mean_accuracy": fold_frame["accuracy"].mean(),
-        "mean_balanced_accuracy": fold_frame["balanced_accuracy"].mean(),
-        "mean_macro_f1": fold_frame["macro_f1"].mean(),
-        "mean_more_severe_recall": fold_frame["more_severe_recall"].mean(),
-        "mean_roc_auc": fold_frame["roc_auc"].mean(),
-        "mean_rmse": fold_frame["rmse"].mean(),
-        "mean_fit_seconds": fold_frame["fit_seconds"].mean(),
+        **{name: rows[0][name] for name in PARAM_NAMES},
+        "folds": len(frame),
+        **{f"mean_{name}": frame[name].mean() for name in METRIC_NAMES},
+        "mean_fit_seconds": frame["fit_seconds"].mean(),
     }
-    return fold_frame, summary
 
 
 def randomized_parameters(seed, n_iter):
@@ -178,34 +252,17 @@ def randomized_parameters(seed, n_iter):
         if values in seen:
             continue
         seen.add(values)
-        candidates.append(dict(zip(space, values)))
+        candidates.append({key: value.item() for key, value in zip(space, values)})
     return candidates
 
 
 def focused_parameters(best):
     candidates = [
-        {
-            "n_estimators": best["n_estimators"],
-            "max_depth": best["max_depth"],
-            "min_samples_leaf": best["min_samples_leaf"],
-            "max_features": best["max_features"],
-        },
-        {
-            **best,
-            "n_estimators": min(250, best["n_estimators"] + 50),
-        },
-        {
-            **best,
-            "max_depth": min(28, best["max_depth"] + 4),
-        },
-        {
-            **best,
-            "min_samples_leaf": max(1, best["min_samples_leaf"] // 2),
-        },
-        {
-            **best,
-            "max_features": min(1.0, best["max_features"] + 0.25),
-        },
+        dict(best),
+        {**best, "n_estimators": min(250, best["n_estimators"] + 50)},
+        {**best, "max_depth": min(28, best["max_depth"] + 4)},
+        {**best, "min_samples_leaf": max(1, best["min_samples_leaf"] // 2)},
+        {**best, "max_features": min(1.0, best["max_features"] + 0.25)},
     ]
     unique = []
     seen = set()
@@ -235,24 +292,18 @@ def main():
     if args.cv_folds < 2 or args.random_iterations < 1:
         raise ValueError("cv-folds must be at least 2 and random-iterations must be positive.")
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    progress = args.out_dir / "fold_progress.jsonl"
+    run_start = time.perf_counter()
 
-    columns = list(
-        dict.fromkeys(SELECTED_FEATURES + ["Start_Month", "Severity", "Split_Time", "Start_Time"])
-    )
-    print("Loading selected features from cleaned parquet parts...", flush=True)
-    raw = uc.load_clean(args.data_path, columns=columns)
-    raw = raw.sort_values("Start_Time").reset_index(drop=True)
-    train_raw = raw[raw["Split_Time"] == "train"].copy()
-    test_raw = raw[raw["Split_Time"] == "test"].copy()
-    stats = uc.load_imputation_stats(args.stats_path)
-
-    X_train, y_train_raw = uc.build_model_frame(train_raw, stats)
-    X_test, y_test_raw = uc.build_model_frame(test_raw, stats)
-    X_train = X_train[SELECTED_FEATURES]
-    X_test = X_test[SELECTED_FEATURES]
-    y_train = binary_severity(y_train_raw)
-    y_test = binary_severity(y_test_raw)
-    del raw, train_raw, test_raw, y_train_raw, y_test_raw
+    print("Loading the selected features part by part...", flush=True)
+    frame = load_frame(args.data_path, uc.load_imputation_stats(args.stats_path))
+    is_train = (frame["Split_Time"] == "train").to_numpy()
+    is_test = (frame["Split_Time"] == "test").to_numpy()
+    X_train = frame.loc[is_train, SELECTED_FEATURES]
+    X_test = frame.loc[is_test, SELECTED_FEATURES]
+    y_train = frame.loc[is_train, "y"].to_numpy(np.int8)
+    y_test = frame.loc[is_test, "y"].to_numpy(np.int8)
+    del frame
 
     categorical = X_train.select_dtypes(include=["category", "object", "string"]).columns.tolist()
     numeric = [column for column in X_train.columns if column not in categorical]
@@ -267,76 +318,81 @@ def main():
         ],
         remainder="drop",
     )
-    X_train_encoded = preprocessor.fit_transform(X_train).astype(np.float32, copy=False)
-    X_test_encoded = preprocessor.transform(X_test).astype(np.float32, copy=False)
+    # Features and labels go to the GPU once. Expanding time-series folds are contiguous
+    # row ranges, so each fold is a slice of the same GPU arrays.
+    X_gpu = cp.asarray(preprocessor.fit_transform(X_train).astype(np.float32, copy=False))
+    X_test_gpu = cp.asarray(preprocessor.transform(X_test).astype(np.float32, copy=False))
     feature_names = [name.split("__", 1)[-1] for name in preprocessor.get_feature_names_out()]
-    X_gpu = cp.asarray(X_train_encoded)
-    X_test_gpu = cp.asarray(X_test_encoded)
+    del X_train, X_test
+    gc.collect()
+    y_gpu = cp.asarray(y_train, dtype=cp.int32)
+    folds = [
+        (slice(int(train[0]), int(train[-1]) + 1), slice(int(valid[0]), int(valid[-1]) + 1))
+        for train, valid in TimeSeriesSplit(n_splits=args.cv_folds).split(y_train)
+    ]
+    print(
+        f"Data ready in {time.perf_counter() - run_start:.0f} s: "
+        f"{len(y_train):,} training rows, {len(y_test):,} holdout rows.",
+        flush=True,
+    )
 
-    splitter = TimeSeriesSplit(n_splits=args.cv_folds)
-    all_fold_rows = []
-    all_summaries = []
+    done, attempts = read_progress(progress)
+    fold_rows, summaries, failed = [], [], []
 
-    print(f"Running randomized search: {args.random_iterations} configurations...", flush=True)
-    random_candidates = randomized_parameters(args.seed, args.random_iterations)
-    for number, params in enumerate(random_candidates, start=1):
-        print(f"Random search {number}/{len(random_candidates)}: {params}", flush=True)
-        folds, summary = run_cv(params, X_gpu, y_train, splitter, args.seed, "randomized")
-        all_fold_rows.append(folds)
-        all_summaries.append(summary)
+    def search(candidates, stage):
+        for number, params in enumerate(candidates, start=1):
+            print(f"{stage.capitalize()} search {number}/{len(candidates)}: {params}", flush=True)
+            rows = run_cv(params, X_gpu, y_gpu, y_train, folds, args.seed, progress, done, attempts)
+            if rows is None:
+                failed.append({"stage": stage, **params})
+                continue
+            fold_rows.extend({**row, "stage": stage} for row in rows)
+            summaries.append(summarize(rows, stage))
 
-    random_summary = max(all_summaries, key=selection_key)
-    random_best = {key: random_summary[key] for key in random_candidates[0]}
-
+    search(randomized_parameters(args.seed, args.random_iterations), "randomized")
+    if not summaries:
+        raise SystemExit("Every randomized configuration failed.")
+    random_best = max(summaries, key=selection_key)
+    random_best = {name: random_best[name] for name in PARAM_NAMES}
     print(f"Best randomized configuration: {random_best}", flush=True)
-    focused_candidates = focused_parameters(random_best)
-    for number, params in enumerate(focused_candidates, start=1):
-        print(f"Focused search {number}/{len(focused_candidates)}: {params}", flush=True)
-        folds, summary = run_cv(params, X_gpu, y_train, splitter, args.seed, "focused")
-        all_fold_rows.append(folds)
-        all_summaries.append(summary)
+    search(focused_parameters(random_best), "focused")
 
-    search_summary = pd.DataFrame(all_summaries)
-    best_summary = max(all_summaries, key=selection_key)
-    best_params = {
-        key: best_summary[key]
-        for key in ["n_estimators", "max_depth", "min_samples_leaf", "max_features"]
-    }
-    pd.concat(all_fold_rows, ignore_index=True).to_csv(
+    best_summary = max(summaries, key=selection_key)
+    best_params = {name: best_summary[name] for name in PARAM_NAMES}
+    pd.DataFrame(fold_rows).drop(columns="status").to_csv(
         args.out_dir / "hyperparameter_fold_results.csv", index=False
     )
-    search_summary.sort_values(
+    pd.DataFrame(summaries).sort_values(
         ["mean_macro_f1", "mean_balanced_accuracy", "mean_roc_auc"],
         ascending=[False, False, False],
     ).to_csv(args.out_dir / "hyperparameter_search_results.csv", index=False)
+    (args.out_dir / "failed_configurations.json").write_text(json.dumps(failed, indent=2))
 
-    print(f"Refitting best configuration on all chronological training rows: {best_params}", flush=True)
-    start = time.perf_counter()
-    final_model = make_model(best_params, args.seed)
-    final_model.fit(X_gpu, cp.asarray(y_train))
-    fit_seconds = time.perf_counter() - start
-    final_metrics = evaluate_model(final_model, X_test_gpu, y_test)
-    final_metrics.update(
-        {
-            "model": "GPU Random Forest",
-            "target": "Severity 1-2 versus Severity 3-4",
-            "train_rows": len(y_train),
-            "chronological_test_rows": len(y_test),
-            "fit_seconds": fit_seconds,
-            "cv_folds": args.cv_folds,
-            "selected_features": SELECTED_FEATURES,
-            "best_params": best_params,
-        }
-    )
-    (args.out_dir / "best_model_metrics.json").write_text(
-        json.dumps(final_metrics, indent=2, default=float)
-    )
-    (args.out_dir / "best_model_params.json").write_text(
-        json.dumps(best_params, indent=2, default=float)
-    )
+    def fit_on_all_training_rows(params):
+        model = make_model(params, args.seed)
+        start = time.perf_counter()
+        model.fit(X_gpu, y_gpu)
+        fit_seconds = time.perf_counter() - start
+        metrics, predictions, probabilities = evaluate_model(model, X_test_gpu, y_test)
+        metrics.update(
+            {
+                "model": "GPU Random Forest",
+                "target": "Severity 1-2 versus Severity 3-4",
+                "train_rows": len(y_train),
+                "chronological_test_rows": len(y_test),
+                "fit_seconds": fit_seconds,
+                "cv_folds": args.cv_folds,
+                "selected_features": SELECTED_FEATURES,
+                "params": params,
+            }
+        )
+        return model, metrics, predictions, probabilities
 
-    predictions = to_numpy(final_model.predict(X_test_gpu)).astype(np.int8)
-    probabilities = to_numpy(final_model.predict_proba(X_test_gpu))[:, 1]
+    print(f"Refitting the best configuration on all training rows: {best_params}", flush=True)
+    final_model, final_metrics, predictions, probabilities = fit_on_all_training_rows(best_params)
+    final_metrics["best_params"] = final_metrics.pop("params")
+    (args.out_dir / "best_model_metrics.json").write_text(json.dumps(final_metrics, indent=2, default=float))
+    (args.out_dir / "best_model_params.json").write_text(json.dumps(best_params, indent=2, default=float))
     pd.DataFrame(
         confusion_matrix(y_test, predictions, labels=LABELS),
         index=[f"true_{name}" for name in CLASS_NAMES],
@@ -344,39 +400,42 @@ def main():
     ).to_csv(args.out_dir / "confusion_matrix.csv")
     pd.DataFrame(
         classification_report(
-            y_test,
-            predictions,
-            labels=LABELS,
-            target_names=CLASS_NAMES,
-            output_dict=True,
-            zero_division=0,
+            y_test, predictions, labels=LABELS, target_names=CLASS_NAMES, output_dict=True, zero_division=0
         )
     ).T.to_csv(args.out_dir / "classification_report.csv")
-
     fpr, tpr, thresholds = roc_curve(y_test, probabilities)
     pd.DataFrame(
         {"positive_class": "more_severe_3_4", "fpr": fpr, "tpr": tpr, "threshold": thresholds}
     ).to_csv(args.out_dir / "roc_curve_points.csv", index=False)
 
     importance = pd.DataFrame(
-        {
-            "feature": feature_names,
-            "importance": to_numpy(final_model.feature_importances_),
-        }
+        {"feature": feature_names, "importance": to_numpy(final_model.feature_importances_)}
     ).sort_values("importance", ascending=False, ignore_index=True)
     importance["importance_percent"] = importance["importance"] * 100
     importance["cumulative_importance"] = importance["importance"].cumsum()
     importance["cumulative_importance_percent"] = importance["cumulative_importance"] * 100
     importance["rank"] = np.arange(1, len(importance) + 1)
     importance.to_csv(args.out_dir / "final_feature_importance.csv", index=False)
-
     with open(args.out_dir / "best_random_forest_model.pkl", "wb") as file:
         pickle.dump(final_model, file)
+    del final_model
+    free_gpu()
 
-    print("\nSelected parameters:")
-    print(best_params)
-    print("\nFuture chronological test metrics:")
-    print(pd.Series(final_metrics).to_string())
+    print(f"Fitting the untuned reference on all training rows: {UNTUNED_PARAMS}", flush=True)
+    untuned_model, untuned_metrics, untuned_predictions, _ = fit_on_all_training_rows(UNTUNED_PARAMS)
+    (args.out_dir / "untuned_model_metrics.json").write_text(json.dumps(untuned_metrics, indent=2, default=float))
+    pd.DataFrame(
+        confusion_matrix(y_test, untuned_predictions, labels=LABELS),
+        index=[f"true_{name}" for name in CLASS_NAMES],
+        columns=[f"pred_{name}" for name in CLASS_NAMES],
+    ).to_csv(args.out_dir / "untuned_confusion_matrix.csv")
+    del untuned_model
+
+    print(f"\nSelected parameters: {best_params}")
+    print(f"Failed configurations: {len(failed)}")
+    print("\nFuture chronological test metrics (tuned vs untuned):")
+    print(pd.DataFrame({"tuned": final_metrics, "untuned": untuned_metrics}).loc[METRIC_NAMES].to_string())
+    print(f"\nTotal time: {time.perf_counter() - run_start:.0f} s")
 
 
 if __name__ == "__main__":
