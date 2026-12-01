@@ -34,10 +34,15 @@ To obtain this directory without downloading the repository's historical full da
 
 ## Streamlit Community Cloud deployment
 
-- Repository: `FlorenceOTATO-index/team-data-visualization`
+Live app: [US Accidents · Model results](https://us-accidents-model-results-matt.streamlit.app/).
+
+- Deployment repository: `Matt-1212/team-data-visualization`
 - Branch: `matt/rapids-dashboard-quality`
 - Main file: `apps/analytics/app.py`
+- Python: `3.14`
 - Dependencies: the five pinned packages in `apps/analytics/requirements.txt`
+
+The deployment uses a fork because Community Cloud [requires repository admin access](https://docs.streamlit.io/deploy/streamlit-community-cloud/get-started/connect-your-github-account). Keep this branch synchronized with `FlorenceOTATO-index/team-data-visualization` when publishing updates. PyArrow is pinned to the compatible version installed by the cloud host.
 
 The repository-root `.streamlit/config.toml` supplies the light theme when the host starts from the repository root. The app-local copy supports the local launcher and sparse clones. No secrets, training service, model binaries or full raw dataset are required. See the [official file-organization guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/file-organization).
 
