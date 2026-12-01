@@ -8,20 +8,57 @@ import plotly.graph_objects as go
 
 from .chart_data import LINEAR
 
-SURFACE = "#111f35"
-INK = "#edf3fb"  # primary text
-INK2 = "#adc0d7"  # subtitles, axis titles
-MUTED = "#9aadc5"  # tick labels
-GRID = "#2a3c55"  # hairline grid
-AXIS = "#6d829c"  # zero baseline
-REF = "#7d91ac"  # chance diagonal
-ACCENT = "#63d8cb"  # chosen model
-OTHER = "#60718a"  # other models
+SURFACE = "#ffffff"
+INK = "#25313b"  # primary text
+INK2 = "#4b5967"  # subtitles, axis titles
+MUTED = "#566473"  # tick labels
+GRID = "#e1e6eb"  # hairline grid
+AXIS = "#83909d"  # zero baseline
+REF = "#6e7d8b"  # reference lines
+ACCENT = "#1f4e79"  # blue: primary measure / confirmed outcome
+SECONDARY = "#2d7973"  # teal: secondary measure, medium lightness
+TERTIARY = "#d47b22"  # orange: third measure, lighter than blue and teal
+CAUTION = "#c5741e"  # orange: false alarms
+OTHER = "#8f9499"  # neutral reference / untuned configuration
+DARK_INK = "#111827"  # readable labels inside light bars
 FONT = '"Source Sans", "Source Sans Pro", -apple-system, "Segoe UI", Helvetica, Arial, sans-serif'
-# Sequential luminance: dark (low) to light (high).
-SEQUENTIAL = [[0.0, "#172940"], [0.25, "#254d68"], [0.5, "#2d7e93"], [0.75, "#52b9bb"], [1.0, "#88e5d4"]]
-VARIANT_COLORS = {"before": "#7c91ac", "after": ACCENT}  # reference grey, tuned in the highlight blue
+# Sequential luminance: pale (low) to dark (high), including in grayscale.
+SEQUENTIAL = [[0.0, "#f2f6fa"], [0.25, "#c5d9ea"], [0.5, "#86afce"], [0.75, "#4a83b4"], [1.0, ACCENT]]
+VARIANT_COLORS = {"before": OTHER, "after": ACCENT}
 CONFIG = {"displayModeBar": False, "responsive": True}
+
+
+def cell_ink(value):
+    """Choose black or white against the actual interpolated heatmap colour."""
+    stops = np.array([stop for stop, _ in SEQUENTIAL])
+    colours = np.array([[int(colour[i:i+2], 16)/255 for i in (1, 3, 5)] for _, colour in SEQUENTIAL])
+    rgb = np.array([np.interp(value, stops, colours[:, channel]) for channel in range(3)])
+    linear = np.where(rgb <= .04045, rgb/12.92, ((rgb+.055)/1.055)**2.4)
+    luminance = float(linear @ np.array([.2126, .7152, .0722]))
+    return "#000000" if (luminance+.05)/.05 >= 1.05/(luminance+.05) else "#ffffff"
+
+
+def count_axis(maximum, integer=True, coarse=False):
+    """Zero-based, rounded limits with readable ticks; no arbitrary 20% padding."""
+    high = max(float(maximum), 1 if integer else .01)
+    target = high / 4
+    magnitude = 10 ** np.floor(np.log10(target))
+    candidates = [v*magnitude for v in (1, 2, 2.5, 5, 10)]
+    step = min(v for v in candidates if v >= target) if coarse else max(v for v in candidates if v <= target)
+    if integer:
+        step = max(1, float(np.ceil(step)))
+    top = np.ceil(high/step)*step
+    return [0, float(top)], np.arange(0, top+step*.1, step).tolist()
+
+
+def rate_axis(high=1):
+    """Include zero and the entire interval; use at least a 20-point span."""
+    top = min(1., max(.2, np.ceil(float(high)*10)/10))
+    step = .05 if top <= .2 else .1 if top <= .5 else .25 if top == 1 else .2
+    ticks = np.arange(0, top+1e-9, step).tolist()
+    if not np.isclose(ticks[-1], top):
+        ticks.append(top)
+    return dict(range=[0, top], tickvals=ticks, tickformat=".0%")
 
 
 def mark_style(family: str, refit: bool) -> dict:
@@ -50,8 +87,8 @@ def _style(fig: go.Figure, title: str, subtitle: str, height: int) -> go.Figure:
                    yanchor="bottom", automargin=True, pad=dict(b=14, l=2), font=dict(size=18, color=INK)),
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor=SURFACE, height=height, showlegend=False,
         font=dict(family=FONT, color=INK, size=16), margin=dict(l=4, r=20, t=8, b=8),
-        hoverlabel=dict(bgcolor="#111f35", bordercolor="#2a3c55", font=dict(color=INK, family=FONT, size=16)),
-        legend=dict(font=dict(color=INK2, size=16), bgcolor="rgba(17,31,53,0.96)", itemclick=False, itemdoubleclick=False),
+        hoverlabel=dict(bgcolor=SURFACE, bordercolor=GRID, font=dict(color=INK, family=FONT, size=16)),
+        legend=dict(font=dict(color=INK2, size=16), bgcolor="rgba(255,255,255,0.96)", itemclick=False, itemdoubleclick=False),
         dragmode=False,
     )
     axis = dict(showgrid=False, zeroline=False, showline=False, ticks="", tickfont=dict(color=MUTED, size=16),
@@ -77,7 +114,7 @@ def fig_confusion(cm: pd.DataFrame, shares: pd.DataFrame, title: str, subtitle: 
     for i, actual in enumerate(labels):
         for j, predicted in enumerate(labels):
             fig.add_annotation(x=predicted, y=actual, text=_cell(z[i, j], counts[i, j], 24 if compact else 28, 16 if compact else 18),
-                showarrow=False, align="center", font=dict(color="#091321" if z[i, j] > .55 else INK))
+                showarrow=False, align="center", font=dict(color=cell_ink(z[i, j])))
     _style(fig, title, subtitle, height)
     fig.update_layout(margin=dict(l=4 if compact else 12, r=4 if compact else 12, t=6 if compact else 14, b=6 if compact else 78))
     fig.update_xaxes(type="category", title=None if compact else "Predicted class", tickangle=0,
@@ -95,7 +132,8 @@ def _cell(share: float, count: float, big: float, small: float) -> str:
 
 def _grouped(fig: go.Figure, categories: list[str]) -> None:
     fig.update_layout(barmode="group", bargap=0.32, bargroupgap=0.08, margin=dict(r=48))
-    fig.update_xaxes(range=[0, 1], showgrid=True, gridcolor=GRID, tickvals=[0, 0.2, 0.4, 0.6, 0.8, 1.0], tickformat=".1f")
+    fig.update_xaxes(range=[0, 1], showgrid=True, gridcolor=GRID, tickvals=[0, 0.2, 0.4, 0.6, 0.8, 1.0], tickformat=".1f",
+                     title="Metric score (0–1) · higher is better")
     fig.update_yaxes(type="category", categoryorder="array", categoryarray=categories, autorange="reversed",
                      tickfont=dict(color=INK, size=16), ticksuffix="  ")
     _zero_line(fig)
@@ -118,7 +156,7 @@ def fig_tuning(d: pd.DataFrame, title: str, subtitle: str, names: dict, height: 
             marker=dict(color=VARIANT_COLORS[v], line=dict(width=0), cornerradius=3),
             text=[fmt(x) for x in g["value"]], textposition=["inside" if i else "outside" for i in inside],
             insidetextanchor="end", cliponaxis=False, textfont=dict(color=INK, size=16),
-            insidetextfont=dict(color="#091321" if v == "after" else INK, size=16),
+            insidetextfont=dict(color=DARK_INK if v == "before" else "#ffffff", size=16),
             customdata=np.c_[[names[v]] * len(g), [fmt(x, 6) for x in g["value"]]],
             hovertemplate="<b>%{y}</b> · %{customdata[0]}: %{customdata[1]}<extra></extra>"))
     _style(fig, title, subtitle, height)
@@ -130,11 +168,11 @@ def fig_tuning(d: pd.DataFrame, title: str, subtitle: str, names: dict, height: 
         fig.add_annotation(x=x, y=ref_row - 0.46, xref="x", yref="y", text=label, showarrow=False, xanchor="right",
                            yanchor="bottom", xshift=-4, align="right", font=dict(color=INK, size=15))
         fig.update_layout(uniformtext=dict(minsize=16, mode="show"))  # Plotly would shrink the inside values to fit
-    fig.update_layout(showlegend=True, legend=dict(orientation="h", x=0, xanchor="left", y=-0.1, yanchor="top",
+    fig.update_layout(showlegend=True, margin=dict(b=95), legend=dict(orientation="h", x=0, xanchor="left", y=-0.23, yanchor="top",
                                                    font=dict(color=INK, size=16), bgcolor="rgba(0,0,0,0)"))
     return fig
 
 
 # Stable semantic colours shared by error and score diagnostics.
-UP = "#fb929e"
-DOWN = "#79b7ff"
+UP = "#a84132"  # brick red: missed severe cases
+DOWN = SECONDARY

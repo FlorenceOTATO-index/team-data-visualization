@@ -11,8 +11,9 @@ def _set_order(key, column, ascending):
 
 def sort_buttons(key, choices, default):
     """One compact ↑ and ↓ button beside each series label. No extra menu."""
-    column, ascending = st.session_state.get(key, default)
-    if column not in choices:
+    state = st.session_state.get(key, default)
+    column, ascending = state if state else (None, None)
+    if column not in choices and default:
         column, ascending = default
     with st.container(horizontal=True, gap="small", key=f"sort-{key}"):
         for field, label in choices.items():
@@ -39,3 +40,9 @@ def kpis(items, compact=False):
                     for label, value, note in items)
     st.markdown(f"<div class='kpi-grid {'kpi-compact' if compact else ''}' style='--kpi-count:{len(items)}'>{cards}</div>",
                 unsafe_allow_html=True)
+
+
+def scope(items):
+    """One compact, consistently placed data-scope line instead of another KPI row."""
+    labels = "".join(f"<span>{html.escape(str(item))}</span>" for item in items)
+    st.markdown(f"<div class='scope-line'>{labels}</div>", unsafe_allow_html=True)

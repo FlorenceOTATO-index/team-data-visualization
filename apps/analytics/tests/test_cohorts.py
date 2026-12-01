@@ -110,9 +110,9 @@ class FeatureImpactNavigation(unittest.TestCase):
     def test_questions_and_filters_change_the_underlying_cohort(self):
         from streamlit.testing.v1 import AppTest
         at = AppTest.from_file(str(ROOT/"app.py")).run(timeout=30)
-        at.button_group(key="workspace").set_value("Feature impact").run()
+        at.button_group(key="workspace").set_value("Model diagnostics").run()
         self.assertFalse(at.exception)
-        self.assertEqual(at.selectbox(key="impact_model").options, [ex.SHAP_MODEL])
+        self.assertEqual(at.session_state["impact_model"], ex.SHAP_MODEL)
         self.assertEqual(len(at.get("plotly_chart")), 2)
         key = f"impact_groups_{ex.SHAP_MODEL}_Road_Type"
         at.multiselect(key=key).set_value(["Local road"]).run()
@@ -120,9 +120,16 @@ class FeatureImpactNavigation(unittest.TestCase):
         self.assertEqual(spec["layout"]["yaxis"]["categoryarray"], ["Local road"])
         self.assertTrue(any("1,336" in element.value for element in at.markdown))
         for question in ("Alert workload", "Score reliability"):
-            at.button_group(key="impact_question").set_value(question).run()
+            at.button_group(key="diagnostic_view").set_value(question).run()
             self.assertFalse(at.exception)
             self.assertEqual(len(at.get("plotly_chart")), 2)
+        at.number_input(key="impact_minimum").set_value(100).run()
+        at.button_group(key="diagnostic_view").set_value("Individual record").run()
+        self.assertFalse(at.exception)
+        self.assertEqual(len(at.get("plotly_chart")), 1)
+        at.button_group(key="diagnostic_view").set_value("Detection gaps").run()
+        self.assertEqual(at.multiselect(key=key).value, ["Local road"])
+        self.assertEqual(at.number_input(key="impact_minimum").value, 100)
         at.multiselect(key=key).set_value([]).run()
         self.assertFalse(at.exception)
         self.assertEqual(len(at.get("plotly_chart")), 0)

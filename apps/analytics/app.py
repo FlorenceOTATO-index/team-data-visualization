@@ -5,34 +5,38 @@ import streamlit as st
 
 import analysis_data as ad
 from model import dashboard as ml
-from model import impact, diagnostics
+from model import impact
 
 ROOT = Path(__file__).resolve().parent
-VIEWS = ("Model evaluation", "Feature impact", "RF diagnostics", "RF fine-tuning")
+VIEWS = ("Model evaluation", "Model diagnostics", "RF fine-tuning")
 
 st.set_page_config(page_title="US Accidents | Model results", page_icon="📊", layout="wide")
 st.markdown(ml.STYLE, unsafe_allow_html=True)
 st.markdown("""<style>
 html{font-size:17px}
-.stApp{background:#091321;color:#edf3fb}
-[data-testid="stHeader"]{background:#091321}
+.stApp{background:#ffffff;color:#25313b}
+[data-testid="stHeader"]{background:#ffffff}
 [data-testid="stMainBlockContainer"]{max-width:1700px}
-[data-testid="stMetric"],[class*="st-key-tile-"]{border-color:#2a3c55;border-radius:12px}
+[data-testid="stMetric"],[class*="st-key-tile-"]{border-color:#d9e0e6;border-radius:12px}
 [data-testid="stWidgetLabel"] p{font-size:1rem;font-weight:600}
 [data-testid="stCaptionContainer"]{font-size:.9rem;line-height:1.5}
-.board-title{font-size:2rem;font-weight:650;line-height:1.2;margin-bottom:.35rem}
+.board-title{font-size:1.5rem;font-weight:650;line-height:1.2;margin:0}
 @media(max-width:700px){
 .board-title{font-size:1.55rem}.block-container{padding-left:1rem;padding-right:1rem}
 [role="radiogroup"]{flex-wrap:wrap!important;overflow:visible!important;gap:4px!important}
-[role="radiogroup"]>[role="radio"]{flex:1 1 45%;border-radius:6px!important;border:1px solid #2a3c55!important}
-[role="radiogroup"]>[role="radio"][aria-checked="true"]{border-color:#63d8cb!important}
+[role="radiogroup"]>[role="radio"]{flex:1 1 45%;border-radius:6px!important;border:1px solid #d9e0e6!important}
+[role="radiogroup"]>[role="radio"][aria-checked="true"]{border-color:#1f4e79!important}
 }
 </style>""", unsafe_allow_html=True)
 
 # Migrate links from the earlier explanation workspace.
-if st.query_params.get("workspace") == "RF explanations":
-    st.session_state["workspace"] = "RF diagnostics"
-    st.query_params["workspace"] = "RF diagnostics"
+if st.query_params.get("workspace") in ("RF explanations", "RF diagnostics", "Feature impact"):
+    if st.query_params.get("workspace") == "Feature impact":
+        st.session_state["diagnostic_view"] = "Detection gaps"
+    elif st.query_params.get("explanation_view") == "Individual record":
+        st.session_state["diagnostic_view"] = "Individual record"
+    st.session_state["workspace"] = "Model diagnostics"
+    st.query_params["workspace"] = "Model diagnostics"
     st.rerun()
 
 # Remove obsolete focus/ranking controls from previously shared links.
@@ -43,12 +47,14 @@ if st.query_params.get("workspace") not in (*VIEWS, None):
     st.query_params["workspace"] = VIEWS[0]
 if st.query_params.get("split") == "Chronological test":
     st.query_params["split"] = "Future-period test"
-for key in (ml.SPLIT, ml.MODELS, ml.FEATURE, ml.RECORD, ml.EVALUATION_VIEW, ml.EXPLANATION_VIEW):
+for key in ({ml.SPLIT, ml.MODELS, ml.RECORD, ml.EVALUATION_VIEW, "diagnostic_view"} |
+            {key for key in st.session_state if key.startswith("impact_")}):
     if key in st.session_state:
         st.session_state[key] = st.session_state[key]
 
-st.markdown('<div class="board-title">US Accidents · Model results</div>', unsafe_allow_html=True)
-nav, reload = st.columns([6, 1], vertical_alignment="bottom")
+brand, nav, reload = st.columns([2.5, 4, 1.2], vertical_alignment="center")
+with brand:
+    st.markdown('<div class="board-title">US Accidents · Model results</div>', unsafe_allow_html=True)
 with nav:
     view = st.segmented_control("Workspace", VIEWS, default=None if "workspace" in st.session_state else VIEWS[0], required=True,
                                 key="workspace", bind="query-params", label_visibility="collapsed")
@@ -71,10 +77,8 @@ try:
         ml.unavailable(run, ROOT)
     elif view == VIEWS[0]:
         ml.baseline_view(run, ROOT)
-    elif view == "Feature impact":
+    elif view == "Model diagnostics":
         impact.render(ROOT, ml.get_explain(ROOT, run))
-    elif view == "RF diagnostics":
-        diagnostics.render(ROOT, ml.get_explain(ROOT, run))
     else:
         ml.tuning_view(run, ROOT)
 except (ValueError, FileNotFoundError) as error:

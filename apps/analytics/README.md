@@ -1,6 +1,6 @@
 # US Accidents · Model results
 
-One Streamlit app with four workspaces: **Model evaluation**, **Feature impact**, **RF diagnostics**, and **RF fine-tuning**. The interface and submission-facing documentation are in English. Data, models and explanation sources are explicitly distinguished.
+One Streamlit app with three workspaces: **Model evaluation**, **Model diagnostics**, and **RF fine-tuning**. The interface and submission-facing documentation are in English. Data, models and explanation sources are explicitly distinguished.
 
 ## Launch
 
@@ -20,7 +20,7 @@ python3 -m venv .venv
 .venv/bin/python -m streamlit run app.py
 ```
 
-No GPU, training libraries, full raw dataset or model binaries are required. Start from this directory so `.streamlit/config.toml` supplies the dark theme.
+No GPU, training libraries, full raw dataset or model binaries are required. Start from this directory so `.streamlit/config.toml` supplies the light theme.
 
 To obtain this directory without downloading the repository's historical full dataset:
 
@@ -32,40 +32,53 @@ To obtain this directory without downloading the repository's historical full da
  ./start.command
 ```
 
+## Streamlit Community Cloud deployment
+
+- Repository: `FlorenceOTATO-index/team-data-visualization`
+- Branch: `matt/rapids-dashboard-quality`
+- Main file: `apps/analytics/app.py`
+- Dependencies: the five pinned packages in `apps/analytics/requirements.txt`
+
+The repository-root `.streamlit/config.toml` supplies the light theme when the host starts from the repository root. The app-local copy supports the local launcher and sparse clones. No secrets, training service, model binaries or full raw dataset are required. See the [official file-organization guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/file-organization).
+
+For a root-directory smoke check, run `apps/analytics/.venv/bin/python -m streamlit run apps/analytics/app.py` from the repository root.
+
 ## Model evaluation
 
-**Models to compare** is the single model selector. Check models in its dropdown; every plot includes only the checked models, and every checked model gets its own confusion matrix. Clear the selection to show no model results. Model selection persists when visiting another workspace. Legends identify series; filtering is controlled by the model dropdown.
+**Models** is the single model-selection dropdown. Check models in its dropdown; every plot includes only the checked models, and every checked model gets its own confusion matrix. Clear the selection to show no model results. Model selection persists when visiting another workspace. Legends identify series; filtering is controlled by the model dropdown.
 
 **Evaluation data** chooses one of two genuinely different cohorts:
 
 - **Validation:** 937,338 accidents, used to compare the six candidates before model selection. Candidates were trained on 5,311,578 fit records. Both cohorts are stratified random subsets of the earlier-period development data.
 - **Future-period test:** 1,361,783 accidents from 2022-05-01 onward, excluded from model selection. Candidate results use the fit-only models. The separately labeled Random Forest refit uses all 6,248,916 development records.
 
-KPI cards summarize evaluated records, the recorded severe share, the highest displayed Macro-F1 and the highest alert precision among the checked models. They do not select a new model using test results. Predicting every accident as less severe can achieve high accuracy, particularly on the future-period test. Class-balanced scores and the two error types therefore remain central.
+A compact scope line identifies the split, evaluated report count, severe support and checked models. Three KPI cards show the highest displayed Macro-F1, severe recall and alert precision. They do not select a new model using test results. Predicting every accident as less severe can achieve high accuracy, particularly on the future-period test. Class-balanced scores and the two error types therefore remain central.
 
 Each comparison answers a different question:
 
-- **Grouped model performance:** macro-F1, balanced accuracy and ROC-AUC, with fixed 0–1 score ticks and larger labels. Higher is better. Each model occupies a row; colors identify metrics. The refit uses solid metric colors and is explicitly named because it uses more training rows.
-- **Detection and alert outcomes:** an aligned numerical comparison board shows severe-case recall, alert precision and false alarms per **10,000 evaluated accident reports**. Each percentage has its exact numerator and denominator immediately below it. False alarms also show their raw report count. No proportional tracks or complementary colour segments are used. The board compares detection and review workload without assigning costs to the two error types.
+- **Primary comparison:** grouped horizontal bars directly compare Macro-F1, balanced accuracy and ROC-AUC on the full 0–1 scale. Every metric has an exact label and a separate, solid bar; the refit is explicitly named.
+- **Severe detection and alert reliability:** grouped horizontal bars show recall and precision on a 0–100% axis. Recall uses actual severe cases as its denominator; precision uses all model alerts. Hover shows the exact numerator and denominator. Undefined rates are not drawn as zero.
+- **False-alarm review workload:** a separate horizontal count-based chart shows false alarms per **10,000 evaluated accident reports**, with raw false alarms and evaluated support on hover. Counts are not mixed with percentages or placed on a second axis.
 - **ROC curves:** ranking quality across stored score thresholds. AUCs shown on hover and in the performance chart come from the metrics files; the dotted diagonal represents chance. Click a curve point to keep its model, AUC and operating rates visible while dimming the other curves. Double-clicking a legend name isolates that curve. This inspection affects only the ROC chart.
-- **Training time versus macro-F1:** the observed quality/time trade-off for candidates trained on the same fit cohort. Time uses a linear axis starting at zero; macro-F1 uses the full 0–1 range. There was one observed fit per model, so this is not a controlled speed benchmark. The refit is excluded because its training cohort is larger.
+- **Observed fitting time:** zero-based horizontal bars show candidate fit durations in minutes (or seconds for short runs). Exact labels and rounded ticks replace the earlier scatterplot. Times are individual observations on the same fit cohort, not a controlled speed benchmark; the larger-data refit is excluded.
 - **Confusion matrices:** a dedicated Result view opens the matrices directly, with compact cards that wrap to the available screen width. There is one matrix per checked model. Rows are actual classes and columns are predicted classes. The large percentage uses the actual row as its denominator; the count is on a separate line. All matrices use the same 0–100% scale. Class definitions appear once in the app heading.
 
-Each series has a directly visible pair of compact ↑ / ↓ sorting buttons beside its name, with the active direction highlighted. No sorting menu is required. A shared category order follows the chosen series; sorting does not alter values, cohorts or the checked models.
+Each series has a directly visible pair of compact ↑ / ↓ sorting buttons beside its name, with the active direction highlighted. No sorting menu is required. The score bars, detection bars and false-alarm workload share one sorting control and identical model order; sorting does not alter values, cohorts or the checked models.
 
-The metrics/counts expander and CSV download contain only the checked models. Future-period results are diagnostic; they do not retrospectively select the trained model. Individual prediction scores are unavailable for all candidates, so the app does not fabricate calibration, precision–recall curves or threshold simulations.
+The metrics/counts expander and CSV download contain only the checked models. Future-period results are diagnostic; they do not retrospectively select the trained model. Individual prediction scores are not available for every candidate, so the app does not fabricate calibration, precision–recall curves or threshold simulations.
 
-## Feature impact: questions before charts
+## Model diagnostics: one cohort, four questions
 
-The **Feature impact** workspace investigates three practical questions for a selected model:
+The merged **Model diagnostics** workspace replaces Feature impact and RF diagnostics. It investigates four questions for a selected model:
 
 - **Detection gaps:** which groups have weak severe-case recall, and which groups account for the most missed severe cases? Recall dots with 95% Wilson intervals are paired with absolute missed-case counts. A low rate in a tiny group and a large missed-case volume answer different questions.
 - **Alert workload:** which groups contribute the most false alarms, and how often is a flag correct? Separate, grouped true/false alert counts are paired with precision and its sampling intervals.
-- **Score reliability:** do mean scores and flag fractions track recorded severe shares? Grouped bars are paired with a reliability curve: mean model score in each bin versus its observed severe share, with 95% Wilson intervals. The diagonal represents equality. This inspects saved held-out predictions; it fits no calibrator and performs no feature intervention.
+- **Score reliability:** do model scores track recorded severe shares? Paired dots compare group mean scores with observed severity. They are paired with a reliability curve: mean model score in each bin versus its observed severe share, with 95% Wilson intervals. The diagonal represents equality. This inspects saved held-out predictions; it fits no calibrator and performs no feature intervention.
+- **Individual record:** inspect a saved RF prediction, actual outcome, observed inputs and the outcomes of nearby-score records. This view uses the full saved cohort and does not inherit subgroup filters.
 
 The current source is the **3,000-row random future-period test SHAP cohort for Random Forest (refit)**, not the full 1,361,783-row test set. It contains 175 recorded severe cases before filtering. The user can choose a feature, filter groups and road/weather/daylight context, and set a minimum group size. Numeric bins are defined from the full model-specific saved cohort before filters; hour and weekday groups retain their calendar meaning. At most 12 eligible groups are displayed. Excluded rows are disclosed; all KPI cards, insights, charts and downloads use exactly the same remaining rows.
 
-KPI cards report analyzed rows, severe-case recall, flag precision, false alarms per 10,000 and a question-specific insight. The lowest-recall card only ranks groups with at least 10 recorded severe cases. A zero denominator yields an undefined rate, never a fabricated zero. Wilson intervals describe sampling uncertainty in observed proportions; they do not include retraining uncertainty or establish significance across multiple subgroup comparisons. See [metric definitions](https://scikit-learn.org/stable/modules/model_evaluation.html) and [NIST's Wilson interval reference](https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm).
+Each question has three focused KPI cards and one main analytical heading. A consistent scope line reports the saved cohort size, analyzed rows, severe support and rows excluded by group limits. Shared filters persist across questions and workspace changes. Denominators are explicit beside each rate estimate. Hollow markers identify fewer than 10 severe cases (recall) or fewer than 10 alerts (precision); this cue is not a significance threshold. Groups with a zero denominator have no rate estimate. Wilson intervals describe sampling uncertainty in observed proportions, not retraining uncertainty, and do not establish significance across multiple subgroup comparisons. See [metric definitions](https://scikit-learn.org/stable/modules/model_evaluation.html) and [NIST's Wilson interval reference](https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm).
 
 ### Connecting another model
 
@@ -87,11 +100,9 @@ Each row must contain a unique non-null `row_id`, binary `y_true` and `y_pred` (
 
 The new model becomes available in the single model selector. All group metrics and reliability curves use its own rows and predictions. No feature-attribution outputs are required. This connector performs no training or inference in the web app. The curated source manifest remains separate from optional, user-supplied cohorts.
 
-## RF diagnostics and fine-tuning
+## Individual records and RF fine-tuning
 
-**Error patterns** uses the verified 3,000-record random future-period test prediction cohort of the full-data scikit-learn Random Forest refit. A feature selector groups observed inputs; minimum group size and a 12-group display limit keep the views readable. A heatmap reports severe recall, alert precision, balanced accuracy and severe-class F1, all in **percent** and on a shared 0–100% colour scale. The adjacent grouped bars report false alarms and missed severe cases in **report counts**. They show performance and error volume by context, rather than claiming causal feature importance.
-
-**Individual record** shows a saved accident's actual class, predicted class and model score. Two vertically aligned score-distribution panels separate the actual classes, using identical **0–100% model-score x-axes**, percentage y-scales and 5-point score bins. Each class is normalized separately to 100%; sample counts are calculated from the displayed cohort. Both panels mark the saved classification cutoff and current record. Nearby-score KPI cards describe all sample reports within ±5 percentage points of the selected score, including their recorded severe share. These descriptive nearby outcomes do not recalibrate the selected record. An observed-input table gives the case context. This replaces the earlier contribution plots and the mixture of full-data SHAP and sampled-model impurity importance.
+**Individual record** shows a saved accident's actual class, predicted class and model score. Two vertically aligned score-distribution panels separate the actual classes, using identical **0–100% model-score x-axes**, percentage y-scales and 5-point score bins. Each class is normalized separately to 100%; sample counts are calculated from the displayed cohort. Both panels mark the saved classification cutoff and current record. Three KPI cards show the saved model score, observed severe share within ±5 percentage points, and the actual prediction outcome. Nearby support and score boundaries are explicit. These descriptive nearby outcomes do not recalibrate the selected record. An observed-input table gives the case context. This replaces the earlier contribution plots and the mixture of full-data SHAP and sampled-model impurity importance.
 
 The layout takes its hierarchy from the repository's `reports/230_final.twbx`: a focused KPI strip, direct values, shared ordering and explicit units. This app's content remains model evaluation, errors and score reliability, rather than EDA rates.
 
@@ -99,7 +110,9 @@ The layout takes its hierarchy from the repository's `reports/230_final.twbx`: a
 
 ## Comparison design rules
 
-Do not use stacked or overlapping bars, including two-colour proportional tracks, to compare classes or model outcomes. Use separate grouped bars, aligned panels with common scales, or a numerical table when exact values communicate the comparison better. Show each rate's denominator and keep count axes zero-based. Do not restore the removed proportional tracks or overlaid class histograms in later revisions.
+Use white surfaces, dark-grey text and blue/teal/orange comparisons, following the light background and warm error emphasis of the repository Tableau reference. The three primary series have separated perceptual lightness (approximately L* 32, 46 and 60), rather than relying on hue alone. False alarms use orange; missed severe cases use brick red. Existing labels, grouped positions and curve styles remain essential grayscale cues. Shared colour roles live in `model/figures.py`. Confusion matrices use a pale-to-dark blue scale with black/white labels selected for contrast.
+
+Do not use stacked or overlapping bars, including two-colour proportional tracks, to compare classes or model outcomes. Primary model and outcome comparisons must be charts: use separate grouped bars or aligned panels with common scales. Numeric tables belong in collapsed verification sections, not as replacements for these visualizations. Show each rate's denominator and keep count axes zero-based. Count and time limits are rounded from the displayed maximum, with integer report ticks and explicit time units. Macro-F1, ROC, group score comparisons and reliability use their full valid 0–1 domain. Recall/precision interval axes include zero and the full 95% interval, with at least a 20-percentage-point span; precision can therefore use 0–30% instead of wasting most of a 0–100% axis. Histograms share a 0–100% score axis and identical zero-based within-class percentage limits, never above 100%. Do not restore the removed proportional tracks or overlaid class histograms in later revisions.
 
 ## Saved evidence and checks
 
@@ -124,3 +137,7 @@ Dataset: Sobhan Moosavi et al., [US Accidents (2016–2023)](https://www.kaggle.
 Libraries: [Streamlit](https://docs.streamlit.io/), [Plotly](https://plotly.com/python/), pandas, NumPy and PyArrow. Figures use the team's saved outputs. No third-party dashboard figures are copied.
 
 AI-assisted coding and editing supported implementation, visual refinement and verification. Measurements and explanations come from the recorded team outputs. The team should review scientific interpretations and acknowledge this assistance in the final report.
+
+Older Feature impact, RF diagnostics and RF explanations links redirect to Model diagnostics.
+
+The main content has a top clearance below Streamlit’s fixed header so navigation and reload controls remain unobscured.

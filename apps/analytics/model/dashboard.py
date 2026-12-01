@@ -13,55 +13,51 @@ from . import explain as ex
 from . import figures as fg
 from . import finetune as ft
 from . import comparison as compare
-from .controls import kpis, ordered, sort_buttons
+from .controls import kpis, ordered, sort_buttons, scope
 from .data import FROM_FIT, VALIDATION, BaselineRun, fingerprint, load_run
 
 SPLIT, MODELS = "split", "models"
-FEATURE, RECORD = "feature", "record"
-EVALUATION_VIEW, EXPLANATION_VIEW = "evaluation_view", "explanation_view"
+RECORD = "record"
+EVALUATION_VIEW = "evaluation_view"
 TUNING_HEIGHT = 470
-EXPLAIN_HEIGHT = 480
 
 STYLE = """<style>
-.block-container{padding-top:2rem;padding-bottom:2.5rem;max-width:1700px}
+.block-container{padding-top:2.4rem;padding-bottom:2.5rem;max-width:1700px}
 [data-testid="stHorizontalBlock"]{flex-wrap:wrap;row-gap:1rem}
 [data-testid="stColumn"]{min-width:0}
 @media(max-width:850px){[data-testid="stColumn"]{flex:1 1 100%;width:100%}}
-[class*="st-key-tile-"],[data-testid="stExpander"] details{background:#111f35}
-.dash-context{font-size:1rem;color:#adc0d7;margin:.2rem 0 .6rem;line-height:1.5}
-.dash-tile-title{font-size:19px;font-weight:650;color:#edf3fb;line-height:1.4;margin:0}
-.dash-tile-sub{font-size:16px;color:#adc0d7;margin:.4rem 0 .7rem;line-height:1.5}
+[class*="st-key-tile-"],[data-testid="stExpander"] details{background:#ffffff}
+.dash-context{font-size:1rem;color:#4b5967;margin:.2rem 0 .6rem;line-height:1.5}
+.dash-tile-title{font-size:19px;font-weight:650;color:#25313b;line-height:1.4;margin:0}
+.dash-tile-sub{font-size:16px;color:#4b5967;margin:.4rem 0 .7rem;line-height:1.5}
 .dash-tile-head{min-height:2.5em;margin-bottom:.35rem}
 [class*="st-key-tile-confusion-"] .dash-tile-head{min-height:0}
-.sort-label{font-size:14px;white-space:nowrap;color:#adc0d7}
+.sort-label{font-size:14px;white-space:nowrap;color:#4b5967}
 [class*="st-key-sort-"]{row-gap:.3rem!important;margin:.2rem 0 .5rem}
 [class*="st-key-sort-"] [data-testid="stMarkdownContainer"] p{margin:0}
 [class*="st-key-sort-"] button{min-height:30px;height:30px;padding:0 6px;font-size:17px;border-radius:5px}
+[class*="st-key-sort-"] [data-testid="stBaseButton-primary"]{background:#1f4e79;border-color:#1f4e79;color:#ffffff}
+[class*="st-key-sort-"] [data-testid="stBaseButton-primary"]:hover{background:#2f6d9d;border-color:#2f6d9d;color:#ffffff}
 .kpi-grid{display:grid;grid-template-columns:repeat(var(--kpi-count),minmax(0,1fr));gap:12px;margin:.7rem 0 1rem}
-.kpi-card{background:#102037;border:1px solid #2a3c55;border-radius:9px;padding:14px 16px;min-width:0}
-.kpi-label{font-size:15px;color:#adc0d7;font-weight:600;line-height:1.4}
-.kpi-value{font-size:32px;line-height:1.25;font-weight:650;color:#edf3fb;margin:5px 0}
-.kpi-note{font-size:14px;color:#adc0d7;line-height:1.4;overflow-wrap:anywhere}
+.kpi-card{background:#f6f8fa;border:1px solid #d9e0e6;border-radius:9px;padding:14px 16px;min-width:0}
+.kpi-label{font-size:15px;color:#4b5967;font-weight:600;line-height:1.4}
+.kpi-value{font-size:32px;line-height:1.25;font-weight:650;color:#25313b;margin:5px 0}
+.kpi-note{font-size:14px;color:#4b5967;line-height:1.4;overflow-wrap:anywhere}
 .kpi-compact{gap:8px;margin:.4rem 0 .7rem}.kpi-compact .kpi-card{padding:9px 11px}
-.kpi-compact .kpi-value{font-size:25px;margin:3px 0}.kpi-compact .kpi-label,.kpi-compact .kpi-note{font-size:14px}
-.decision-scroll{overflow-x:auto}.decision-board{width:100%;border-collapse:collapse;table-layout:fixed;font-size:15px}
-.decision-board th,.decision-board td{border:0;border-bottom:1px solid #2a3c55;padding:11px 6px;text-align:right;vertical-align:middle;font-variant-numeric:tabular-nums}
-.decision-board thead th{font-weight:650;color:#edf3fb;font-size:14px;line-height:1.35}
-.decision-board th:first-child{width:25%;text-align:left;overflow-wrap:anywhere}.decision-board thead span{display:block;color:#adc0d7;font-size:13px;font-weight:400;margin-top:3px}
-.decision-board tbody th{font-weight:500;line-height:1.3}.decision-value{font-size:18px;color:#edf3fb;font-weight:650}
-.decision-board tbody tr:hover{background:#172940}
-.decision-note{font-size:12px;color:#adc0d7;margin-top:4px;white-space:nowrap}
-:is([class*="st-key-tile-impact-"],[class*="st-key-tile-rf-"],[class*="st-key-tile-record-"]) h3{font-size:20px;line-height:1.35;min-height:2.7em}
+.kpi-compact .kpi-value{font-size:28px;margin:3px 0}.kpi-compact .kpi-label,.kpi-compact .kpi-note{font-size:14px}
+.scope-line{display:flex;flex-wrap:wrap;gap:6px 18px;color:#4b5967;font-size:14px;line-height:1.5;margin:.6rem 0 .7rem}
+.scope-line span+span{border-left:1px solid #d8dfe5;padding-left:18px}
+.block-container h3{font-size:23px;line-height:1.3;padding:.25rem 0 .35rem}
+[class*="st-key-tile-"] h4{font-size:19px;line-height:1.4;padding:0 0 .5rem}
 @media(max-width:850px){.kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi-value{font-size:28px}
 .kpi-card:last-child:nth-child(odd){grid-column:1/-1}}
-.dash-empty{color:#adc0d7;font-size:1rem;margin:.3rem 0 .6rem}
-.eval-cohort{font-size:18px;color:#edf3fb;margin:.8rem 0 .35rem;line-height:1.5}
-.eval-cohort span{color:#adc0d7;margin-left:.6rem}
+.dash-empty{color:#4b5967;font-size:1rem;margin:.3rem 0 .6rem}
+.eval-cohort{font-size:18px;color:#25313b;margin:.8rem 0 .35rem;line-height:1.5}
+.eval-cohort span{color:#4b5967;margin-left:.6rem}
 @media(max-width:700px){
 .st-key-evaluation_view [role="radio"]{flex:1 1 100%!important}
 .st-key-tile-rf-map [data-testid="stElementContainer"]:has(.stPlotlyChart){overflow-x:auto}
 .st-key-tile-rf-map [data-testid="stFullScreenFrame"]:has(.stPlotlyChart){min-width:560px}
-.decision-board{min-width:430px}
 }
 </style>"""
 
@@ -193,18 +189,20 @@ def tuning_view(run: BaselineRun, root: Path) -> None:
                         "folder. Use Reload results after updating the complete bundle.</div>", unsafe_allow_html=True)
             return
         a, b = t.metrics["after"], t.metrics["before"]
-        tile_head("GPU Random Forest (cuML) · fine-tuning")
+        scope(["GPU Random Forest (cuML)", f"{a['train_rows']:,} training reports",
+               f"{t.test_rows:,} future-period test reports", f"{len(a['selected_features'])} features"])
+        st.markdown("### Does tuning improve severe-case detection?")
         kpis([("Tuned Macro-F1", f"{a['macro_f1']:.3f}", f"Defaults {b['macro_f1']:.3f}"),
               ("Tuned severe-case recall", f"{a['more_severe_recall']:.1%}", f"Defaults {b['more_severe_recall']:.1%}"),
-              ("Training rows", f"{a['train_rows']:,}", f"{len(a['selected_features'])} selected features"),
-              ("Future-period test rows", f"{t.test_rows:,}", "Evaluated after configuration selection")])
+              ("Tuned accuracy", f"{a['accuracy']:.1%}", f"Defaults {b['accuracy']:.1%}")], compact=True)
         for w in t.warnings:
             st.warning(w)
         big, share, severe = ft.always_one_class(t)
         ref = ("Accuracy", share, f"All {big.lower()}<br>{share:.3f}")
-        field, asc = sort_buttons("sort_tuning", ft.VARIANT_NAMES, ("after", False))
+        field, asc = sort_buttons("sort_tuning", ft.VARIANT_NAMES, None)
         bars = ft.tuning_bars(t)
-        metric_order = ordered(bars[bars.variant == field], "value", asc, "metric").metric.tolist()
+        metric_order = (ordered(bars[bars.variant == field], "value", asc, "metric").metric.tolist() if field else
+                        ["Macro-F1", "Recall · more severe", "Balanced accuracy", "ROC-AUC", "Accuracy"])
         bars = bars.assign(_order=bars.metric.map({m: i for i, m in enumerate(metric_order)})).sort_values("_order")
         chart(fg.fig_tuning(bars, "Scores", "", ft.VARIANT_NAMES, height=TUNING_HEIGHT, reference=ref),
               "tuning_bars", name="tuning_scores")
@@ -261,9 +259,9 @@ def _all_models_changed(options: list[str]) -> None:
     _save_models(list(options) if st.session_state["_models_all"] else [])
 
 
-def filters(run: BaselineRun) -> tuple[str, list[str]]:
-    with st.container(border=True):
-        cohort, choices = st.columns([1, 2], gap="large", vertical_alignment="bottom")
+def filters(run: BaselineRun) -> tuple[str, list[str], str]:
+    with st.container():
+        cohort, choices, result = st.columns([1.1, .8, 1.6], gap="medium", vertical_alignment="bottom")
         with cohort:
             split = st.segmented_control("Evaluation data", [VALIDATION, FROM_FIT],
                 format_func=cd.SPLIT_NAMES.get, key=SPLIT,
@@ -278,13 +276,15 @@ def filters(run: BaselineRun) -> tuple[str, list[str]]:
         for model in options:
             st.session_state[_model_key(model)] = model in chosen
         with choices:
-            st.markdown("**Models to compare**")
-            with st.popover(f"{len(chosen)} model{'s' if len(chosen) != 1 else ''} selected", key="models-menu", width="stretch"):
+            with st.popover(f"Models · {len(chosen)} selected", key="models-menu", width="stretch"):
                 st.checkbox("Select all models", key="_models_all", on_change=_all_models_changed, args=(options,))
-                st.markdown("<hr style='margin:0;border-color:#2a3c55'>", unsafe_allow_html=True)
+                st.markdown("<hr style='margin:0;border-color:#d9e0e6'>", unsafe_allow_html=True)
                 for model in options:
                     st.checkbox(model, key=_model_key(model), on_change=_models_changed, args=(options,))
-    return split, chosen
+        with result:
+            view = st.segmented_control("Result view", ("Comparisons", "ROC & training", "Confusion matrices"),
+                key=EVALUATION_VIEW, default=None if EVALUATION_VIEW in st.session_state else "Comparisons", required=True)
+    return split, chosen, view
 
 
 def _on_roc_select(key: str, split: str) -> None:
@@ -341,22 +341,25 @@ def matrices(run, split, data) -> None:
 
 
 def baseline_view(run: BaselineRun, root: Path) -> None:
-    split, models = filters(run)
-    view = st.segmented_control("Result view", ("Comparisons", "ROC & training", "Confusion matrices"),
-                                key=EVALUATION_VIEW, default=None if EVALUATION_VIEW in st.session_state else "Comparisons", required=True)
+    split, models, view = filters(run)
     less, more = run.class_sizes[split]
     total = less + more
     label = "Validation" if split == VALIDATION else "Future-period test"
     if not models:
-        st.info("Check at least one model in Models to compare.")
+        st.info("Open Models and check at least one model.")
         return
     data = cd.comparison(run, split, models)
     best = data.loc[data.macro_f1.idxmax()]
     precise = data.loc[data.precision.idxmax()]
-    kpis([("Evaluated reports", f"{total:,}", f"{label} · {len(models)} models"),
-          ("Recorded more severe", f"{more/total:.1%}", f"{more:,} reports · Severity 3–4"),
-          ("Highest displayed Macro-F1", f"{best.macro_f1:.3f}", best.model),
-          ("Most reliable alerts", f"{precise.precision:.1%}", precise.model + " · alert precision")])
+    detection = data.loc[data.recall.idxmax()]
+    scope([f"{label} · {total:,} reports", f"{more:,} recorded severe ({more/total:.1%})", f"{len(models)} checked models"])
+    headings = {"Comparisons": "Which models balance detection and reliable alerts?",
+                "ROC & training": "How well do scores rank cases, and what did fitting cost?",
+                "Confusion matrices": "Which errors does each model make?"}
+    st.markdown("### "+headings[view])
+    kpis([("Highest Macro-F1", f"{best.macro_f1:.3f}", best.model),
+          ("Highest severe-case recall", f"{detection.recall:.1%}", detection.model),
+          ("Highest alert precision", f"{precise.precision:.1%}", precise.model)], compact=True)
     if view == "Confusion matrices":
         matrices(run, split, data)
     elif view == "ROC & training":
@@ -365,24 +368,33 @@ def baseline_view(run: BaselineRun, root: Path) -> None:
             tile_head("How well do models rank severe reports?")
             roc_chart(run, split, models)
         with right, tile("cost"):
-            tile_head("What fitting time buys this Macro-F1?")
+            tile_head("Observed model fitting time")
             candidates = data[~data.refit]
             if candidates.empty:
                 st.info("The refit uses more training rows, so its fitting time is excluded from this comparison.")
             else:
-                chart(compare.cost(candidates), f"cost_{split}", name="cost")
-            st.caption("Linear axes. Candidate times are individual fits on the same training cohort, rather than controlled speed benchmarks. The refit uses a larger training set and is excluded.")
+                field, asc = sort_buttons("sort_cost", {"fit_seconds": "Fit time", "macro_f1": "Macro-F1"}, ("fit_seconds", False))
+                chart(compare.cost(ordered(candidates, field, asc, "model")), f"cost_{split}", name="cost")
+            st.caption("Linear, zero-based time axis. These are individual fits on the same fit cohort, not controlled speed benchmarks. The refit uses more training rows and is excluded.")
     else:
+        choices = {"macro_f1": "Macro-F1", "balanced_accuracy": "Balanced acc.",
+                   "roc_auc_more_severe_3_4": "ROC-AUC", "recall": "Recall",
+                   "precision": "Precision", "alarms_per_10000": "False alarms"}
+        field, asc = sort_buttons("sort_comparison", choices, ("macro_f1", False))
+        data = ordered(data, field, asc, "model")
         left, right = st.columns([1.05, 1], gap="medium")
         with left, tile("performance"):
-            tile_head("Compare class-balanced model scores")
-            field, asc = sort_buttons("sort_performance", {c: label for c, label, _ in compare.METRICS}, ("macro_f1", False))
-            chart(compare.performance(ordered(data, field, asc, "model")), f"performance_{split}", name="performance")
+            tile_head("Primary comparison · model scores")
+            chart(compare.performance(data), f"performance_{split}", name="performance")
+            st.caption("Three separate bars compare class-balanced F1, class-balanced recall and score ranking. All use the full 0–1 scale; higher is better.")
         with right, tile("errors"):
             tile_head("Severe detection and alert reliability")
-            field, asc = sort_buttons("sort_errors", {c: label for c, label in compare.ERRORS}, ("recall", False))
-            st.markdown(compare.decision_board(ordered(data, field, asc, "model")), unsafe_allow_html=True)
-            st.caption("Counts below each percentage show found / actual severe and true severe / all alerts. False alarms per 10,000 use all evaluated reports as the denominator. Higher detection and precision are better; fewer false alarms are better.")
+            chart(compare.detection(data), f"detection_{split}", name="detection")
+            st.caption("Recall = found / actual severe; precision = true severe / all model alerts. Each percentage is a separate bar; hover shows its exact numerator and denominator.")
+        with tile("false-alarms"):
+            tile_head("False-alarm review workload")
+            chart(compare.false_alarms(data), f"false_alarms_{split}", name="false_alarms")
+            st.caption("False alarms per 10,000 evaluated accident reports. This count-based scale is separate from the percentages above. All three comparisons share the same selected models and row order.")
     with st.expander("Metrics and counts for the checked models"):
         columns = ["model", "macro_f1", "balanced_accuracy", "roc_auc_more_severe_3_4", "accuracy", "recall", "precision", "tp", "fn", "fp", "tn"]
         st.dataframe(data[[c for c in columns if c in data]], hide_index=True, width="stretch")
@@ -401,7 +413,7 @@ def about(run: BaselineRun, root: Path) -> None:
             f"{counts['chronological_test_sample']:,} records and was not used for selection. Candidate test results "
             "come from the fit-only models; the refit is labeled separately.\n\n"
             "**Error counts.** A missed severe accident is an actual more-severe record labeled less severe. "
-            "A false alarm is an actual less-severe record labeled more severe. The outcome board shows recall over actual severe cases, "
+            "A false alarm is an actual less-severe record labeled more severe. The outcome bars show recall over actual severe cases, "
             "precision over model alerts, and false-alarm workload per 10,000 evaluated reports. This is a report-based workload comparison, "
             "not population accident risk. Confusion-matrix percentages use each actual class as their denominator.\n\n"
             "**Verified matrices.** The refit's confusion matrix is stored. Candidate matrices are reconstructed "

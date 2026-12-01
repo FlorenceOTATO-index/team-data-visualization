@@ -157,7 +157,9 @@ class ChartInteractions(unittest.TestCase):
         figure = plots.cost(data[~data.refit])
         self.assertEqual(figure.layout.xaxis.type, "linear")
         self.assertEqual(figure.layout.xaxis.range[0], 0)
-        self.assertEqual(tuple(figure.layout.yaxis.range), (0, 1))
+        self.assertEqual(figure.layout.yaxis.type, "category")
+        np.testing.assert_allclose(figure.data[0].x, data.loc[~data.refit, "fit_seconds"]/60)
+        self.assertIn("minutes", figure.layout.xaxis.title.text)
         refit = data[data.refit]
         self.assertEqual(len(refit), 1)
         for trace, (column, _, color) in zip(plots.performance(refit).data, plots.METRICS):
@@ -165,6 +167,7 @@ class ChartInteractions(unittest.TestCase):
             self.assertGreater(trace.x[0], 0)
             self.assertAlmostEqual(trace.x[0], refit[column].iloc[0])
             self.assertEqual(trace.marker.color, color)
+            self.assertEqual(trace.type, "bar")
             self.assertIsNone(trace.marker.pattern.shape)
 
     def test_sorting_every_comparison_series_preserves_values(self):
@@ -194,21 +197,25 @@ class ChartInteractions(unittest.TestCase):
         self.assertEqual(tuple(fig.layout.xaxis2.range), (0, 100))
         self.assertTrue(any(abs(shape.x0-rec.p*100) < 1e-9 for shape in fig.layout.shapes))
 
-    def test_outcome_board_preserves_counts_and_has_no_numeric_axis(self):
+    def test_outcome_bars_preserve_rates_denominators_and_workload_units(self):
         from model import chart_data as cd, comparison as plots
         from model.data import VALIDATION
         data = cd.comparison(self.baseline, VALIDATION, ["Random Forest"])
-        board = plots.decision_board(data)
-        self.assertIn("77.8%", board)
-        self.assertIn("52.6%", board)
-        self.assertIn("149,209 reports", board)
-        self.assertIn("165,834 / 213,140", board)
-        self.assertIn("165,834 / 315,043", board)
-        self.assertIn("of actual severe", board)
-        self.assertIn("of all model alerts", board)
-        self.assertNotIn("xaxis", board)
-        self.assertNotIn("decision-track", board)
-        self.assertNotIn("width:", board)
+        fig = plots.detection(data)
+        self.assertEqual(fig.layout.barmode, "group")
+        self.assertEqual(tuple(fig.layout.xaxis.range), (0, 1))
+        for trace, column, denominator in zip(fig.data, ("recall", "precision"), (213140, 315043)):
+            self.assertEqual(trace.type, "bar")
+            np.testing.assert_allclose(trace.x, data[column])
+            self.assertEqual(tuple(trace.customdata[0]), (165834, denominator, 937338))
+        workload = plots.false_alarms(data)
+        self.assertEqual(workload.layout.xaxis.range[0], 0)
+        self.assertIn("per 10,000", workload.layout.xaxis.title.text)
+        self.assertAlmostEqual(workload.data[0].x[0], 149209/937338*10000)
+        self.assertEqual(tuple(workload.data[0].customdata[0]), (149209, 937338))
+        undefined = plots.detection(data.assign(tp=0, fp=0)).data[1]
+        self.assertTrue(np.isnan(undefined.x[0]))
+        self.assertEqual(undefined.text[0], "—")
 
     def test_alert_counts_have_separate_zero_based_bars(self):
         from model import cohorts as co, explain as ex, impact
@@ -239,6 +246,32 @@ class ChartInteractions(unittest.TestCase):
         self.assertGreater(curves["XGBoost"].line.width, curves["Random Forest"].line.width)
         self.assertEqual(curves["XGBoost"].customdata[0], "XGBoost")
 
+    def test_small_denominators_and_intervals_remain_visible(self):
+        from model import cohorts as co, explain as ex, impact, figures as fg
+        e = ex.load_explain(ROOT/"data/ml_binary", self.baseline)
+        frame = co.load(ROOT, e)[0][ex.SHAP_MODEL].frame
+        data = co.grouped(frame.assign(_group=co.groups(frame, "Road_Type")))
+        fig = impact.rate_plot(data, "recall", co.summary(frame)["recall"])
+        small = next(t for t in fig.data if t.marker.symbol == "circle-open")
+        self.assertIn("Freeway/Expressway", small.y)
+        counts = impact.count_plot(data, [("fn", "Missed severe", fg.UP)])
+        self.assertEqual(tuple(fig.layout.yaxis.range), tuple(counts.layout.yaxis.range))
+        self.assertTrue(any("5 / 8 severe cases" in label for label in fig.layout.yaxis.ticktext))
+        for metric in ("recall", "precision"):
+            chart = impact.rate_plot(data, metric, co.summary(frame)[metric])
+            self.assertEqual(chart.layout.xaxis.range[0], 0)
+            self.assertLessEqual(chart.layout.xaxis.range[1], 1)
+            for trace in chart.data:
+                self.assertTrue(np.all(np.asarray(trace.x)+trace.error_x.array <= chart.layout.xaxis.range[1]+1e-12))
+                self.assertTrue(np.all(np.asarray(trace.x)-trace.error_x.arrayminus >= -1e-12))
+        precision = impact.rate_plot(data[data.n >= 30], "precision", co.summary(frame)["precision"])
+        self.assertLessEqual(precision.layout.xaxis.range[1], .5)
+        for high in (0, 1, 4, 11, 44, 547):
+            limits, ticks = fg.count_axis(high)
+            self.assertEqual(limits[0], 0)
+            self.assertGreaterEqual(limits[1], high)
+            self.assertTrue(all(float(t).is_integer() for t in ticks))
+
 
 class Navigation(unittest.TestCase):
     @staticmethod
@@ -258,7 +291,7 @@ class Navigation(unittest.TestCase):
         at.query_params["workspace"] = "RF explanations"
         at.run(timeout=30)
         self.assertFalse(at.exception)
-        self.assertEqual(at.button_group(key="workspace").value, "RF diagnostics")
+        self.assertEqual(at.button_group(key="workspace").value, "Model diagnostics")
         self.assertEqual(len(at.get("plotly_chart")), 2)
 
     def test_one_model_selector_really_filters_every_chart(self):
@@ -268,17 +301,18 @@ class Navigation(unittest.TestCase):
         self.assertEqual(len(at.multiselect), 0)
         self.assertEqual(len(at.checkbox), 7)
         self.assertEqual(len(at.selectbox), 0)
-        self.assertEqual(len(at.get("plotly_chart")), 1)
+        self.assertEqual(len(at.get("plotly_chart")), 3)
         chosen = ["Random Forest", "XGBoost"]
         self.choose(at, chosen)
         self.assertFalse(at.exception)
-        spec = self.charts(at)[0]
-        for trace in spec["data"]:
-            self.assertEqual(set(trace["y"]), set(chosen))
+        for spec in self.charts(at):
+            for trace in spec["data"]:
+                self.assertEqual(set(trace["y"]), set(chosen))
+        self.assertFalse(any("<table" in element.value for element in at.markdown))
         at.button_group(key="evaluation_view").set_value("ROC & training").run()
         by_name = {s["layout"]["meta"]["chart"]: s for s in self.charts(at)}
         self.assertEqual(len(by_name["roc"]["data"]), 3)
-        self.assertEqual({trace["name"] for trace in by_name["cost"]["data"]}, set(chosen))
+        self.assertEqual(set(by_name["cost"]["data"][0]["y"]), set(chosen))
         visible = " ".join(element.value for element in at.markdown)
         for removed in ("Pipeline rule pick", "Team benchmark pick", "EVIDENCE TO DECISIONS", "RAPIDS & EDA"):
             self.assertNotIn(removed, visible)
@@ -289,12 +323,13 @@ class Navigation(unittest.TestCase):
         from model.data import VALIDATION
         at = AppTest.from_file(str(ROOT/"app.py")).run(timeout=30)
         run = load_run(ROOT/"data/ml_binary", ROOT/"data/processed/cleaning_log.json")
-        at.button(key="sort_performance_roc_auc_more_severe_3_4_True").click().run()
+        at.button(key="sort_comparison_precision_True").click().run()
         data = cd.comparison(run, VALIDATION, run.models)
         spec = next(s for s in self.charts(at) if s["layout"]["meta"]["chart"] == "performance")
-        self.assertEqual(spec["layout"]["yaxis"]["categoryarray"], data.sort_values("roc_auc_more_severe_3_4").model.tolist())
-        at.button_group(key="workspace").set_value("RF diagnostics").run()
-        at.button(key="sort_rf_context_fp_False").click().run()
+        self.assertEqual(spec["layout"]["yaxis"]["categoryarray"], data.sort_values(["precision", "model"]).model.tolist())
+        at.button_group(key="workspace").set_value("Model diagnostics").run()
+        at.button_group(key="diagnostic_view").set_value("Alert workload").run()
+        at.button(key="sort_diagnostic_Alert workload_fp_False").click().run()
         e = ex.load_explain(ROOT/"data/ml_binary", run)
         from model import cohorts as co
         frame = co.load(ROOT, e)[0][ex.SHAP_MODEL].frame
@@ -303,7 +338,7 @@ class Navigation(unittest.TestCase):
         data = co.grouped(frame[frame._group.isin(sizes[sizes >= 30].index)]).sort_values("fp", ascending=False)
         self.assertEqual(self.charts(at)[0]["layout"]["yaxis"]["categoryarray"], data.group.tolist())
         self.assertNotIn("SHAP", " ".join(element.value for element in at.markdown))
-        at.button_group(key="explanation_view").set_value("Individual record").run()
+        at.button_group(key="diagnostic_view").set_value("Individual record").run()
         self.assertFalse(at.exception)
         at.button_group(key="workspace").set_value("RF fine-tuning").run()
         at.button(key="sort_tuning_before_True").click().run()
@@ -318,10 +353,10 @@ class Navigation(unittest.TestCase):
         from model.data import FROM_FIT, VALIDATION
         at = AppTest.from_file(str(ROOT/"app.py")).run(timeout=30)
         self.choose(at, ["Random Forest", "XGBoost"])
-        at.button_group(key="workspace").set_value("RF diagnostics").run()
+        at.button_group(key="workspace").set_value("Model diagnostics").run()
         self.assertFalse(at.exception)
         self.assertEqual(len(at.get("plotly_chart")), 2)
-        at.button_group(key="explanation_view").set_value("Individual record").run()
+        at.button_group(key="diagnostic_view").set_value("Individual record").run()
         self.assertFalse(at.exception)
         self.assertEqual(len(at.get("plotly_chart")), 1)
         self.assertEqual(self.charts(at)[0]["layout"]["xaxis"]["range"], [0, 100])
@@ -335,7 +370,7 @@ class Navigation(unittest.TestCase):
         self.assertIn("Random Forest (refit)", [widget.label for widget in at.checkbox])
         self.choose(at, ["Random Forest (refit)"])
         self.assertFalse(at.exception)
-        self.assertEqual(len(at.get("plotly_chart")), 1)
+        self.assertEqual(len(at.get("plotly_chart")), 3)
         self.assertNotIn("cost", [s["layout"]["meta"]["chart"] for s in self.charts(at)])
         at.button_group(key="evaluation_view").set_value("Confusion matrices").run()
         self.assertFalse(at.exception)

@@ -4,32 +4,52 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from . import cohorts as co, explain as ex, figures as fg
-from .controls import kpis, ordered, sort_buttons
+from .controls import kpis, ordered, sort_buttons, scope
 
-QUESTIONS = ("Detection gaps", "Alert workload", "Score reliability")
+QUESTIONS = ("Detection gaps", "Alert workload", "Score reliability", "Individual record")
 
 
 def _base(fig, groups, height=440):
     fg._style(fig, "", "", height)
     fig.update_layout(margin=dict(l=8, r=45, t=25, b=60))
-    fig.update_yaxes(type="category", categoryorder="array", categoryarray=list(groups), autorange="reversed",
+    fig.update_yaxes(type="category", categoryorder="array", categoryarray=list(groups),
+                     range=[len(groups)-.5, -.5], autorange=False,
                      tickfont=dict(size=16, color=fg.INK))
     fig.update_xaxes(showgrid=True, gridcolor=fg.GRID)
     return fig
 
 
 def rate_plot(data, metric, reference):
-    d = data.dropna(subset=[metric])
-    fig = go.Figure(go.Scatter(x=d[metric], y=d.group, mode="markers", marker=dict(size=12, color=fg.ACCENT),
-        error_x=dict(type="data", symmetric=False, array=d[metric+"_high"]-d[metric],
-                     arrayminus=d[metric]-d[metric+"_low"], color=fg.INK2, thickness=1.5, width=4),
-        customdata=d[["n", "severe", "tp", "fn", "alerts", "fp"]].to_numpy(),
-        hovertemplate="<b>%{y}</b><br>"+metric.title()+" %{x:.1%}<br>%{customdata[0]:,} records"
-                      "<br>%{customdata[2]:,} true severe flags / %{customdata[1]:,} recorded severe"
-                      "<br>%{customdata[4]:,} flags, %{customdata[5]:,} false alarms<extra></extra>"))
-    _base(fig, data.group, max(320, 100+40*len(data)))
-    fig.update_xaxes(range=[0, 1], tickvals=[0, .5, 1], tickformat=".0%", tickangle=0,
-                     title="Severe cases found<br>/ recorded severe" if metric == "recall" else "True severe flags<br>/ all flags")
+    denominator = "severe" if metric == "recall" else "alerts"
+    support_name = "severe cases" if metric == "recall" else "alerts"
+    d = data.dropna(subset=[metric]).copy()
+    fig = go.Figure()
+    for low, symbol, color in ((False, "circle", fg.ACCENT), (True, "circle-open", fg.INK2)):
+        g = d[(d[denominator] < 10) == low]
+        if g.empty:
+            continue
+        fig.add_trace(go.Scatter(x=g[metric], y=g.group, mode="markers+text",
+            name=("<10 " if low else "10+ ")+support_name,
+            marker=dict(size=11, symbol=symbol, color=color, line_width=2),
+            text=[f"{v:.1%}" for v in g[metric]], textposition="top center", textfont_size=14, cliponaxis=False,
+            error_x=dict(type="data", symmetric=False, array=g[metric+"_high"]-g[metric],
+                         arrayminus=g[metric]-g[metric+"_low"], color=color, thickness=1.5, width=4),
+            customdata=g[["tp", denominator, metric+"_low", metric+"_high", "n"]].to_numpy(),
+            hovertemplate="<b>%{y}</b><br>"+metric.title()+" %{x:.1%}"
+                "<br>%{customdata[0]:,.0f} / %{customdata[1]:,.0f} "+support_name+
+                "<br>95% Wilson interval: %{customdata[2]:.1%}–%{customdata[3]:.1%}"
+                "<br>%{customdata[4]:,.0f} total reports<extra></extra>"))
+    _base(fig, data.group, max(340, 140+55*len(data)))
+    upper = max(float(d[metric+"_high"].max()), reference if np.isfinite(reference) else 0)
+    fig.update_layout(margin=dict(t=45))
+    fig.update_xaxes(**fg.rate_axis(upper), tickangle=0,
+                     title="Severe-case recall (%)" if metric == "recall" else "Alert precision (%)")
+    fig.update_yaxes(tickvals=list(data.group), ticktext=[
+        f"{r['group']}<br><span style='font-size:12px'>{int(r.tp):,} / {int(r[denominator]):,} {support_name}</span>"
+        for _, r in data.iterrows()])
+    if (d[denominator] < 10).any():
+        fig.update_layout(showlegend=True, legend=dict(orientation="h", x=0, xref="container",
+            y=1, yref="container", yanchor="top", font_size=13))
     if np.isfinite(reference):
         fig.add_vline(x=reference, line=dict(color=fg.REF, dash="dot", width=1.5))
     return fig
@@ -45,31 +65,36 @@ def count_plot(data, fields):
             customdata=data[["n", "severe", "alerts"]].to_numpy(),
             hovertemplate="<b>%{y}</b><br>"+label+": %{x:,}<br>%{customdata[0]:,} records"
                           "<br>%{customdata[1]:,} recorded severe; %{customdata[2]:,} flags<extra></extra>"))
-    height = max(360, 120+55*len(data)) if len(fields) > 1 else max(320, 100+40*len(data))
+    height = max(340, 140+55*len(data))
     _base(fig, data.group, height)
     high = float(data[[f[0] for f in fields]].max().max())
     multiple = len(fields) > 1
-    fig.update_xaxes(range=[0, max(1, high*1.2)], title="Accident reports (count)" if multiple else "Missed severe<br>accidents (count)", tickformat=",.0f", nticks=4)
+    limits, ticks = fg.count_axis(high)
+    fig.update_xaxes(range=limits, tickvals=ticks, title="Accident reports (count)" if multiple else "Missed severe reports (count)", tickformat=",.0f")
     fig.update_layout(barmode="group", bargap=.35, showlegend=multiple,
-                      margin=dict(t=55 if multiple else 25),
+                      margin=dict(t=45),
                       uniformtext=dict(minsize=15, mode="show"),
                       legend=dict(orientation="h", traceorder="normal", x=0, xref="container", y=1, yref="container", yanchor="top", font_size=14))
     return fig
 
 
 def scores_plot(data):
-    fields = (("mean_score", "Mean score (%)", "#85b9f4"),
-              ("flagged_share", "Flagged (%)", "#f3bf6a"),
-              ("recorded_share", "Actual severe (%)", fg.ACCENT))
+    fields = (("mean_score", "Mean model score", fg.SECONDARY),
+              ("recorded_share", "Recorded severe share", fg.ACCENT))
     fig = go.Figure()
+    x, y = [], []
+    for r in data.itertuples():
+        x.extend([r.recorded_share, r.mean_score, None])
+        y.extend([r.group, r.group, None])
+    fig.add_trace(go.Scatter(x=x, y=y, mode="lines", line=dict(color=fg.REF, width=2), showlegend=False, hoverinfo="skip"))
     for column, name, color in fields:
-        fig.add_trace(go.Bar(x=data[column], y=data.group, orientation="h", name=name, marker_color=color,
-            text=[f"{v:.1%}" for v in data[column]], textposition="outside", cliponaxis=False, textfont_size=15,
+        fig.add_trace(go.Scatter(x=data[column], y=data.group, mode="markers+text", name=name, marker=dict(color=color, size=10),
+            text=[f"{v:.1%}" for v in data[column]], textposition="top center" if column == "mean_score" else "bottom center", cliponaxis=False, textfont_size=14,
             hovertemplate="<b>%{y}</b><br>"+name+": %{x:.2%}<extra></extra>"))
-    _base(fig, data.group, max(420, 125+70*len(data)))
-    fig.update_layout(barmode="group", bargap=.25, showlegend=True, margin=dict(t=65),
+    _base(fig, data.group, max(360, 140+55*len(data)))
+    fig.update_layout(showlegend=True, margin=dict(t=55),
                       legend=dict(orientation="h", x=0, xref="container", y=1, yref="container", yanchor="top", font_size=14))
-    fig.update_xaxes(range=[0, 1.16], tickvals=[0, .5, 1], tickformat=".0%", tickangle=0, title="Group mean / share (%)")
+    fig.update_xaxes(**fg.rate_axis(), tickangle=0, title="Model score / recorded share (%)")
     return fig
 
 
@@ -87,7 +112,7 @@ def reliability_plot(frame):
     fig.update_layout(margin=dict(l=8, r=15, t=55, b=65), showlegend=True,
                       legend=dict(orientation="h", x=0, xref="container", y=1, yref="container", yanchor="top", font_size=14))
     for axis in (fig.update_xaxes, fig.update_yaxes):
-        axis(range=[0, 1], tickvals=[0, .5, 1], tickformat=".0%", showgrid=True, gridcolor=fg.GRID)
+        axis(**fg.rate_axis(), showgrid=True, gridcolor=fg.GRID)
     fig.update_xaxes(title="Mean model score<br>in each bin (%)")
     fig.update_yaxes(title="Recorded severe share<br>in each bin (%)")
     return fig
@@ -98,119 +123,140 @@ def _plot(fig, name):
     st.plotly_chart(fig, key=name, width="stretch", config=fg.CONFIG, theme=None)
 
 
+
 def render(root, explanation):
     models, errors = co.load(root, explanation)
     if not models:
-        st.info("No verified row-level model cohort is available for feature analysis.")
+        st.info("No verified row-level model cohort is available for diagnostics.")
         return
-    a, b, c = st.columns([1.25, 1.3, 1])
-    with a:
-        model = st.selectbox("Model to investigate", list(models), key="impact_model", disabled=len(models) == 1,
-                             help="Only models with saved predictions and observed features can be investigated.")
+    if st.session_state.get("impact_model") not in models:
+        st.session_state["impact_model"] = next(iter(models))
+    if len(models) > 1:
+        st.selectbox("Model to investigate", list(models), key="impact_model")
+    model = st.session_state["impact_model"]
     cohort = models[model]
-    with b:
+    question = st.segmented_control("Analysis", QUESTIONS, required=True, key="diagnostic_view",
+        default=None if "diagnostic_view" in st.session_state else QUESTIONS[0], label_visibility="collapsed")
+    if question == "Individual record":
+        scope([model, "Saved future-period test predictions", f"{len(cohort.frame):,} reports",
+               f"{int(cohort.frame.y_true.sum()):,} recorded severe"])
+        if model == ex.SHAP_MODEL:
+            from . import diagnostics
+            diagnostics.individual(cohort.frame, explanation)
+        else:
+            st.info("Curated individual examples are currently available for Random Forest (refit). Group diagnostics use this model's own saved predictions.")
+        return
+    a, b, c = st.columns([2, 1, 1])
+    with a:
         features = cohort.features
         if st.session_state.get("impact_feature") not in features:
             st.session_state["impact_feature"] = "Road_Type" if "Road_Type" in features else features[0]
-        feature = st.selectbox("Feature to investigate", features, key="impact_feature", format_func=ex.label)
-    with c:
-        minimum = st.number_input("Minimum records per group", min_value=1, max_value=1000, value=30, step=10,
-                                  help="Groups below this size are excluded from both charts and KPI cards.")
+        feature = st.selectbox("Feature context", features, key="impact_feature", format_func=ex.label)
+    with b:
+        minimum = st.number_input("Minimum group size", min_value=1, max_value=1000,
+            value=None if "impact_minimum" in st.session_state else 30, step=10,
+            key="impact_minimum", help="Applies to total reports, not the number of severe cases. Hollow rate markers flag denominators below 10.")
+    if minimum is None:
+        st.info("Enter a minimum group size to analyze the saved reports.")
+        return
     frame = cohort.frame.assign(_group=co.groups(cohort.frame, feature))
-    with st.expander("Filter saved accidents"):
-        groups = sorted(frame._group.unique())
-        keep = st.multiselect(f"{ex.label(feature)} groups", groups, default=groups, key=f"impact_groups_{model}_{feature}")
-        frame = frame[frame._group.isin(keep)]
-        columns = st.columns(3)
-        for area, column in zip(columns, [f for f in ("Road_Type", "Weather_Group", "Sunrise_Sunset") if f in frame and f != feature]):
-            with area:
+    with c:
+        st.markdown("**Refine sample**")
+        with st.popover("Filter saved accidents", width="stretch"):
+            groups = sorted(frame._group.unique())
+            group_key = f"impact_groups_{model}_{feature}"
+            keep = st.multiselect(f"{ex.label(feature)} groups", groups,
+                default=None if group_key in st.session_state else groups, key=group_key)
+            frame = frame[frame._group.isin(keep)]
+            for column in [f for f in ("Road_Type", "Weather_Group", "Sunrise_Sunset") if f in frame and f != feature]:
                 values = cohort.frame[column].astype(object).fillna("Missing").astype(str)
                 options = sorted(values.unique())
-                chosen = st.multiselect(ex.label(column), options, default=options, key=f"impact_filter_{model}_{column}")
+                filter_key = f"impact_filter_{model}_{column}"
+                chosen = st.multiselect(ex.label(column), options,
+                    default=None if filter_key in st.session_state else options, key=filter_key)
                 frame = frame.loc[frame.index.intersection(values.index[values.isin(chosen)], sort=False)]
     matched = len(frame)
     sizes = frame._group.value_counts()
     eligible = sizes[sizes >= minimum].head(12).index
     frame = frame[frame._group.isin(eligible)]
-    st.caption(cohort.source + f". {matched-len(frame):,} matching rows excluded by the minimum group size or 12-group display limit. "
-               "KPI cards and charts use exactly the same remaining rows.")
+    excluded = matched-len(frame)
+    scope([model, "Future-period test cohort", f"{len(frame):,} / {len(cohort.frame):,} saved reports",
+           f"{int(frame.y_true.sum()):,} recorded severe", f"{excluded:,} excluded by group limits"])
     if frame.empty:
         st.info("No groups meet these filters and minimum size. Broaden the filters or lower the minimum.")
         return
     totals, data = co.summary(frame), co.grouped(frame)
     percent = lambda v: f"{v:.1%}" if np.isfinite(v) else "—"
-    if st.session_state.get("impact_question") == "Score drivers":
-        st.session_state["impact_question"] = "Score reliability"
-    question = st.segmented_control("Decision question", QUESTIONS, default=QUESTIONS[0], required=True, key="impact_question")
-    if question == QUESTIONS[0]:
-        supported = data[data.severe >= 10]
-        if not supported.empty:
-            worst = supported.loc[supported.recall.idxmin()]
-            insight = ("Lowest recall (≥10 severe)", f"{worst.recall:.1%}",
-                       f"{worst['group']} · {int(worst.tp)} found / {int(worst.severe)} severe")
-        else:
-            insight = ("Lowest supported recall", "—", "Every group has fewer than 10 severe examples")
-    elif question == QUESTIONS[1]:
+    if question == "Detection gaps":
+        largest = data.loc[data.fn.idxmax()]
+        insight = ("Largest share of misses", percent(largest.fn/totals['fn']) if totals['fn'] else "—",
+            f"{largest['group']} · {int(largest.fn):,} / {totals['fn']:,} missed" if totals['fn'] else "No severe case was missed")
+        cards = [("Severe-case recall", percent(totals['recall']), f"{totals['tp']:,} found / {totals['severe']:,} severe"),
+                 ("Missed severe reports", f"{totals['fn']:,}", "Actual severe, predicted less severe"), insight]
+        title = "Where are severe accidents being missed?"
+        choices, default = {"recall": "Recall", "fn": "Missed severe", "n": "Reports"}, ("recall", True)
+    elif question == "Alert workload":
         largest = data.loc[data.fp.idxmax()]
-        insight = ("Most false alarms", f"{int(largest.fp):,}", f"{largest['group']} · of {totals['fp']:,} total false alarms")
+        insight = ("Largest share of false alarms", percent(largest.fp/totals['fp']) if totals['fp'] else "—",
+            f"{largest['group']} · {int(largest.fp):,} / {totals['fp']:,} false alarms" if totals['fp'] else "No false alarm in these groups")
+        cards = [("Alert precision", percent(totals['precision']), f"{totals['tp']:,} true severe / {totals['alerts']:,} alerts"),
+                 ("False alarms", f"{totals['fp']:,}", f"Of {totals['alerts']:,} reports flagged for review"), insight]
+        title = "Where does the model create unnecessary review?"
+        choices, default = {"fp": "False alarms", "tp": "True severe", "precision": "Precision"}, ("fp", False)
     else:
-        insight = ("Reports flagged more severe", f"{totals['flagged_share']:.1%}",
-                   f"Recorded severe share {totals['recorded_share']:.1%}")
-    kpis([("Analyzed sample", f"{totals['n']:,}", f"From {len(cohort.frame):,} saved future-period test rows"),
-          ("Severe-case recall", percent(totals["recall"]), f"{totals['tp']:,} found / {totals['severe']:,} recorded severe"),
-          ("Precision of flags", percent(totals["precision"]), f"{totals['tp']:,} true severe / {totals['alerts']:,} flags"),
-          ("False alarms / 10k", f"{totals['alarms_per_10000']:,.0f}", f"{totals['fp']:,} false alarms / {totals['n']:,} records"),
-          insight])
-    if question == QUESTIONS[0]:
-        field, asc = sort_buttons("sort_impact_detection", {"recall": "Recall", "fn": "Missed severe", "n": "Sample size"}, ("recall", True))
-        data = ordered(data, field, asc, "group")
-        left, right = st.columns(2)
+        cards = [("Recorded severe share", percent(totals['recorded_share']), f"{totals['severe']:,} / {totals['n']:,} reports"),
+                 ("Mean model score", percent(totals['mean_score']), "Score is not calibrated accident risk"),
+                 ("Flagged for review", percent(totals['flagged_share']), f"{totals['alerts']:,} saved positive predictions")]
+        title = "Do higher scores match observed severity?"
+        choices, default = {"mean_score": "Mean score", "recorded_share": "Actual severe", "n": "Reports"}, ("mean_score", False)
+    st.markdown("### "+title)
+    kpis(cards, compact=True)
+    field, asc = sort_buttons("sort_diagnostic_"+question, choices, default)
+    data = ordered(data, field, asc, "group")
+    left, right = st.columns(2, gap="medium")
+    if question == "Detection gaps":
         with left, st.container(border=True, key="tile-impact-recall"):
-            st.markdown("### Where is severe-case detection weakest?")
+            st.markdown("#### Detection rate with uncertainty")
             if data.recall.notna().any():
-                _plot(rate_plot(data, "recall", totals["recall"]), "impact_recall")
+                _plot(rate_plot(data, "recall", totals['recall']), "impact_recall")
             else:
-                st.info("No recorded severe accidents remain in these groups; recall cannot be estimated.")
-            st.caption("Dots = recall; intervals = 95% Wilson sampling intervals; dotted line = filtered-cohort recall. The lowest-recall KPI considers groups with ≥10 severe examples. Compare intervals before concluding groups differ. Groups with no severe case have no recall estimate.")
+                st.info("No recorded severe cases; recall cannot be estimated.")
+            st.caption("95% Wilson intervals; hollow dots = fewer than 10 severe cases. Row labels show found / actual severe. The dotted line is this cohort's recall.")
         with right, st.container(border=True, key="tile-impact-misses"):
-            st.markdown("### Where are the missed severe cases concentrated?")
+            st.markdown("#### Missed severe reports")
             _plot(count_plot(data, [("fn", "Missed severe", fg.UP)]), "impact_misses")
-            st.caption("Absolute missed-case counts show volume. A small group can have poor recall but contribute few misses.")
-    elif question == QUESTIONS[1]:
-        field, asc = sort_buttons("sort_impact_workload", {"tp": "True severe flags", "fp": "False alarms", "precision": "Flag precision"}, ("fp", False))
-        data = ordered(data, field, asc, "group")
-        left, right = st.columns(2)
+            st.caption("Counts show where missed cases concentrate. A weak rate in a small group may account for few misses.")
+    elif question == "Alert workload":
         with left, st.container(border=True, key="tile-impact-flags"):
-            st.markdown("### What does each group add to the review queue?")
-            _plot(count_plot(data, [("tp", "True severe flags", fg.ACCENT), ("fp", "False alarms", "#f3bf6a")]), "impact_flags")
-            st.caption("Separate bars compare confirmed severe flags and false alarms within each group. Their sum is the group's review queue; both bars share a zero-based count axis.")
+            st.markdown("#### Correct alerts and false alarms")
+            _plot(count_plot(data, [("tp", "True severe", fg.ACCENT), ("fp", "False alarms", fg.CAUTION)]), "impact_flags")
+            st.caption("Separate bars share one count axis. Their sum is the group's review queue.")
         with right, st.container(border=True, key="tile-impact-precision"):
-            st.markdown("### When this model flags a report, how often is it right?")
+            st.markdown("#### Alert precision with uncertainty")
             if data.precision.notna().any():
-                _plot(rate_plot(data, "precision", totals["precision"]), "impact_precision")
+                _plot(rate_plot(data, "precision", totals['precision']), "impact_precision")
             else:
-                st.info("This model flags none of these records; precision cannot be estimated.")
-            st.caption("Dots = precision; intervals = 95% Wilson sampling intervals; dotted line = filtered-cohort precision. Groups with no flags have no precision estimate.")
+                st.info("No reports were flagged; precision cannot be estimated.")
+            st.caption("95% Wilson intervals; hollow dots = fewer than 10 alerts. Row labels show true severe / all alerts. The dotted line is cohort precision.")
     else:
-        field, asc = sort_buttons("sort_impact_scores", {"mean_score": "Mean score", "flagged_share": "Flagged share", "recorded_share": "Recorded severe"}, ("mean_score", False))
-        data = ordered(data, field, asc, "group")
-        left, right = st.columns(2)
         with left, st.container(border=True, key="tile-impact-scores"):
-            st.markdown("### Scores, alerts and actual severe reports")
+            st.markdown("#### Model scores versus observed outcomes")
             _plot(scores_plot(data), "impact_scores")
-            st.caption("Each share uses all records in that group. Mean score differs from the fraction flagged; neither is a calibrated population-risk estimate. Subgroup differences can reflect correlated inputs and do not simulate changing a feature.")
+            st.caption("Each connector joins two measures for the same group. The difference diagnoses score reliability, not the effect of changing a feature.")
         with right, st.container(border=True, key="tile-impact-reliability"):
-            st.markdown("### Do scores match observed outcomes?")
+            st.markdown("#### Reliability across score ranges")
             _plot(reliability_plot(frame), "impact_reliability")
-            st.caption("Each point groups similar scores. Its height is the observed severe share; bars are 95% Wilson intervals. Points below the diagonal indicate scores above the observed share. This diagnoses saved results; it fits no new calibration model.")
-    with st.expander("Group counts, scope and model-data connection"):
-        st.dataframe(data.drop(columns=[c for c in data if c.endswith(("_low", "_high"))]), hide_index=True, width="stretch")
-        st.download_button("Download analyzed groups", data.to_csv(index=False), "feature_impact_groups.csv", "text/csv")
-        st.markdown("These are descriptive diagnostics of saved future-period test rows. Wilson intervals describe sampling uncertainty in group proportions, "
-                    "not uncertainty from retraining; overlapping intervals do not establish equal performance. Multiple exploratory comparisons are not formal hypothesis tests. "
-                    "Severity describes traffic impact: 1–2 = less severe, 3–4 = more severe. "
-                    "[Metric definitions](https://scikit-learn.org/stable/modules/model_evaluation.html) · "
-                    "[Wilson intervals](https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm). "
-                    "Other models can be connected through the row-level cohort contract in the app README.")
+            st.caption("Similar scores form each bin. Bars show 95% Wilson intervals. Equal 0–100% axes keep the equality diagonal meaningful; points below it indicate overstated scores.")
+    with st.expander("Group counts, uncertainty and data source"):
+        st.dataframe(data, hide_index=True, width="stretch")
+        st.download_button("Download analyzed groups", data.to_csv(index=False), "model_diagnostic_groups.csv", "text/csv")
+        st.markdown(cohort.source + f". Filters matched {matched:,} reports; {excluded:,} were excluded by minimum group size or the 12-group limit. "
+            "All cards and charts use the remaining rows. The individual-record view uses the full saved cohort. "
+            "Undefined rates have no estimate. Hollow dots mark denominators below 10; this is a display cue, not a significance test. "
+            "Wilson intervals express sampling uncertainty in observed proportions, not retraining uncertainty. "
+            "Overlapping intervals do not establish equal performance; multiple exploratory comparisons are not formal hypothesis tests. "
+            "Severity describes traffic impact: 1–2 = less severe, 3–4 = more severe. Group associations do not establish causation. "
+            "[Metric definitions](https://scikit-learn.org/stable/modules/model_evaluation.html) · "
+            "[Wilson intervals](https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm).")
         for error in errors:
             st.warning(error)
