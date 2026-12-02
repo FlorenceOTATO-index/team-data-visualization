@@ -115,7 +115,7 @@ def reliability_plot(frame):
         customdata=data[["n", "severe"]].to_numpy(),
         hovertemplate="Mean score %{x:.1%}<br>Recorded severe %{y:.1%}<br>%{customdata[1]:,} severe / %{customdata[0]:,} reports<extra></extra>"))
     fg._style(fig, "", "", 420)
-    fig.update_layout(margin=dict(l=8, r=15, t=55, b=65), showlegend=True,
+    fig.update_layout(margin=dict(l=8, r=30, t=55, b=65), showlegend=True,
                       legend=dict(orientation="h", x=0, xref="container", y=1, yref="container", yanchor="top", font_size=14))
     # Keep every Wilson endpoint visible, including in small filtered cohorts.
     # The equality reference remains y=x in data units when the axes differ.
@@ -126,7 +126,7 @@ def reliability_plot(frame):
     ticks = np.arange(0, top+step*.1, step).tolist()
     if not np.isclose(ticks[-1], top):
         ticks.append(top)
-    fig.update_xaxes(range=[0, 1], tickvals=np.linspace(0, 1, 11), tickformat=".0%",
+    fig.update_xaxes(range=[0, 1], tickvals=[0, .25, .5, .75, 1], tickformat=".0%", ticklabeloverflow="allow",
                      showgrid=True, gridcolor=fg.GRID, minor=dict(dtick=.05, showgrid=True, gridcolor="#f1f3f5"),
                      title="Mean model score<br>in each bin (%)")
     fig.update_yaxes(range=[0, float(top)], tickvals=ticks, tickformat=".1%",
