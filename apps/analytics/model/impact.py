@@ -31,14 +31,18 @@ def rate_plot(data, metric, reference):
             continue
         fig.add_trace(go.Scatter(x=g[metric], y=g.group, mode="markers+text",
             name=("<10 " if low else "10+ ")+support_name,
-            marker=dict(size=11, symbol=symbol, color=color, line_width=2),
-            text=[f"{v:.1%}" for v in g[metric]], textposition="top center", textfont_size=14, cliponaxis=False,
+            marker=dict(size=7 if low else 5, symbol=symbol, color=color,
+                        line=dict(color=fg.INK2, width=1)),
+            text=[f"{r[metric]:.2%}<br><span style='font-size:12px'>"
+                  f"[{100*r[metric+'_low']:.2f}, {100*r[metric+'_high']:.2f}]</span>"
+                  for _, r in g.iterrows()],
+            textposition="top center", textfont_size=14, cliponaxis=False,
             error_x=dict(type="data", symmetric=False, array=g[metric+"_high"]-g[metric],
-                         arrayminus=g[metric]-g[metric+"_low"], color=color, thickness=1.5, width=4),
+                         arrayminus=g[metric]-g[metric+"_low"], color=fg.INK2, thickness=2, width=6),
             customdata=g[["tp", denominator, metric+"_low", metric+"_high", "n"]].to_numpy(),
-            hovertemplate="<b>%{y}</b><br>"+metric.title()+" %{x:.1%}"
+            hovertemplate="<b>%{y}</b><br>"+metric.title()+" %{x:.3%}"
                 "<br>%{customdata[0]:,.0f} / %{customdata[1]:,.0f} "+support_name+
-                "<br>95% Wilson interval: %{customdata[2]:.1%}–%{customdata[3]:.1%}"
+                "<br>95% Wilson interval: %{customdata[2]:.3%}–%{customdata[3]:.3%}"
                 "<br>%{customdata[4]:,.0f} total reports<extra></extra>"))
     _base(fig, data.group, max(340, 140+55*len(data)))
     upper = max(float(d[metric+"_high"].max()), reference if np.isfinite(reference) else 0)
@@ -47,7 +51,7 @@ def rate_plot(data, metric, reference):
                      title="Severe recall (%)" if metric == "recall" else "Alert precision (%)")
     fig.update_yaxes(tickvals=list(data.group), ticktext=[
         f"{r['group']}<br><span style='font-size:12px'>{int(r.tp):,} / {int(r[denominator]):,} {support_name}</span>"
-        for _, r in data.iterrows()])
+        for _, r in data.iterrows()], showgrid=True, gridcolor="#f1f3f5")
     if (d[denominator] < 10).any():
         fig.update_layout(showlegend=True, legend=dict(orientation="h", x=0, xref="container",
             y=1, yref="container", yanchor="top", font_size=13))
@@ -113,10 +117,21 @@ def reliability_plot(frame):
     fg._style(fig, "", "", 420)
     fig.update_layout(margin=dict(l=8, r=15, t=55, b=65), showlegend=True,
                       legend=dict(orientation="h", x=0, xref="container", y=1, yref="container", yanchor="top", font_size=14))
-    for axis in (fig.update_xaxes, fig.update_yaxes):
-        axis(**fg.rate_axis(), showgrid=True, gridcolor=fg.GRID)
-    fig.update_xaxes(title="Mean model score<br>in each bin (%)")
-    fig.update_yaxes(title="Recorded severe share<br>in each bin (%)")
+    # Keep every Wilson endpoint visible, including in small filtered cohorts.
+    # The equality reference remains y=x in data units when the axes differ.
+    high = float(data.high.max()) if not data.empty else 0
+    high = min(1., max(.05, high*1.04))
+    step = next(value for value in (.01, .025, .05, .1, .2) if value >= high/6)
+    top = min(1., np.ceil(high/step)*step)
+    ticks = np.arange(0, top+step*.1, step).tolist()
+    if not np.isclose(ticks[-1], top):
+        ticks.append(top)
+    fig.update_xaxes(range=[0, 1], tickvals=np.linspace(0, 1, 11), tickformat=".0%",
+                     showgrid=True, gridcolor=fg.GRID, minor=dict(dtick=.05, showgrid=True, gridcolor="#f1f3f5"),
+                     title="Mean model score<br>in each bin (%)")
+    fig.update_yaxes(range=[0, float(top)], tickvals=ticks, tickformat=".1%",
+                     showgrid=True, gridcolor=fg.GRID, minor=dict(dtick=step/5, showgrid=True, gridcolor="#f1f3f5"),
+                     title="Recorded severe share<br>in each bin (%)")
     return fig
 
 
@@ -245,7 +260,7 @@ def render(root, explanation):
                 _plot(rate_plot(data, "recall", totals['recall']), "impact_recall")
             else:
                 st.info("No recorded severe cases; recall cannot be estimated.")
-            st.caption("95% Wilson intervals; hollow dots = fewer than 10 severe cases. Row labels show found / actual severe. The dotted line is this cohort's recall.")
+            st.caption("Labels: recall [95% Wilson interval], in %. Hollow dots = fewer than 10 severe cases. Row labels show found / actual severe. The dotted line is this cohort's recall.")
         with right, st.container(border=True, key="tile-impact-misses"):
             st.markdown("#### Missed severe reports")
             _plot(count_plot(data, [("fn", "Missed severe", fg.UP)]), "impact_misses")
@@ -261,7 +276,7 @@ def render(root, explanation):
                 _plot(rate_plot(data, "precision", totals['precision']), "impact_precision")
             else:
                 st.info("No reports were flagged; precision cannot be estimated.")
-            st.caption("95% Wilson intervals; hollow dots = fewer than 10 alerts. Row labels show true severe / all alerts. The dotted line is cohort precision.")
+            st.caption("Labels: precision [95% Wilson interval], in %. Hollow dots = fewer than 10 alerts. Row labels show true severe / all alerts. The dotted line is cohort precision.")
     else:
         with left, st.container(border=True, key="tile-impact-scores"):
             st.markdown("#### Model scores versus observed outcomes")
@@ -270,7 +285,7 @@ def render(root, explanation):
         with right, st.container(border=True, key="tile-impact-reliability"):
             st.markdown("#### Reliability across score ranges")
             _plot(reliability_plot(frame), "impact_reliability")
-            st.caption("Similar scores form each bin. Bars show 95% Wilson intervals. Equal 0–100% axes keep the equality diagonal meaningful; points below it indicate overstated scores.")
+            st.caption("Similar scores form each bin. Bars show 95% Wilson intervals. The Y-axis is scaled independently; the dotted line marks score = observed share. Points below it indicate overstated scores.")
     with st.expander("Group counts, uncertainty and data source"):
         st.dataframe(data, hide_index=True, width="stretch")
         st.download_button("Download analyzed groups", data.to_csv(index=False), "model_diagnostic_groups.csv", "text/csv")
