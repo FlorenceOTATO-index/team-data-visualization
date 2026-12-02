@@ -10,7 +10,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from model import cohorts as co, explain as ex
+from model import cohorts as co, explain as ex, full_test as full
 from model.data import load_run
 
 
@@ -23,12 +23,18 @@ class CohortDiagnostics(unittest.TestCase):
 
     def test_verified_row_alignment_and_group_denominators(self):
         cohort = self.models[ex.SHAP_MODEL]
-        self.assertEqual(len(cohort.frame), 3000)
-        self.assertEqual(list(cohort.frame.index), list(self.explanation.values.index))
+        complete = (ROOT/"data/model_cohorts/registry.json").exists()
+        self.assertEqual(len(cohort.frame), 1_361_783 if complete else 3000)
+        self.assertTrue(self.explanation.values.index.isin(cohort.frame.index).all())
         data = co.grouped(cohort.frame.assign(_group=co.groups(cohort.frame, "Road_Type")))
-        self.assertEqual(int(data.n.sum()), 3000)
-        self.assertEqual(int(data.severe.sum()), 175)
-        local = data.set_index("group").loc["Local road"]
+        self.assertEqual(int(data.n.sum()), len(cohort.frame))
+        self.assertEqual(int(data.severe.sum()), 75_804 if complete else 175)
+        if complete:
+            self.assertEqual({key: int(data[key].sum()) for key in ("tn", "fp", "fn", "tp")},
+                             full.reference(self.explanation.root)["counts"])
+        # Keep the original, independently recorded sample check as well.
+        sample = cohort.frame.loc[self.explanation.values.index]
+        local = co.grouped(sample.assign(_group=co.groups(sample, "Road_Type"))).set_index("group").loc["Local road"]
         self.assertEqual((local.tp, local.severe), (19, 63))
         self.assertAlmostEqual(local.recall, 19/63)
         for row in data.itertuples():
@@ -61,7 +67,7 @@ class CohortDiagnostics(unittest.TestCase):
             with self.subTest(feature=feature):
                 groups = co.groups(cohort.frame, feature)
                 self.assertEqual(list(groups.index), list(cohort.frame.index))
-                self.assertEqual(len(groups), 3000)
+                self.assertEqual(len(groups), len(cohort.frame))
                 self.assertFalse(groups.isna().any())
 
     def test_another_model_uses_its_own_predictions(self):
@@ -109,7 +115,7 @@ class CohortDiagnostics(unittest.TestCase):
 class FeatureImpactNavigation(unittest.TestCase):
     def test_questions_and_filters_change_the_underlying_cohort(self):
         from streamlit.testing.v1 import AppTest
-        at = AppTest.from_file(str(ROOT/"app.py")).run(timeout=30)
+        at = AppTest.from_file(str(ROOT/"app.py"), default_timeout=30).run(timeout=30)
         at.button_group(key="workspace").set_value("Model diagnostics").run()
         self.assertFalse(at.exception)
         self.assertEqual(at.session_state["impact_model"], ex.SHAP_MODEL)
@@ -118,7 +124,11 @@ class FeatureImpactNavigation(unittest.TestCase):
         at.multiselect(key=key).set_value(["Local road"]).run()
         spec = json.loads(at.get("plotly_chart")[0].proto.spec)
         self.assertEqual(spec["layout"]["yaxis"]["categoryarray"], ["Local road"])
-        self.assertTrue(any("1,336" in element.value for element in at.markdown))
+        run = load_run(ROOT/"data/ml_binary", ROOT/"data/processed/cleaning_log.json")
+        explanation = ex.load_explain(ROOT/"data/ml_binary", run)
+        frame = co.load(ROOT, explanation)[0][ex.SHAP_MODEL].frame
+        local_rows = int((frame.Road_Type == "Local road").sum())
+        self.assertTrue(any(f"{local_rows:,}" in element.value for element in at.markdown))
         for question in ("Alert workload", "Score reliability"):
             at.button_group(key="diagnostic_view").set_value(question).run()
             self.assertFalse(at.exception)

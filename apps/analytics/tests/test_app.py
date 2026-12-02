@@ -249,7 +249,9 @@ class ChartInteractions(unittest.TestCase):
     def test_small_denominators_and_intervals_remain_visible(self):
         from model import cohorts as co, explain as ex, impact, figures as fg
         e = ex.load_explain(ROOT/"data/ml_binary", self.baseline)
-        frame = co.load(ROOT, e)[0][ex.SHAP_MODEL].frame
+        # The archived sample supplies known rare groups; the full test set
+        # correctly has no road-type group with fewer than ten severe cases.
+        frame = e.features.join(e.values[list(ex.SCORE_COLS)], validate="one_to_one")
         data = co.grouped(frame.assign(_group=co.groups(frame, "Road_Type")))
         fig = impact.rate_plot(data, "recall", co.summary(frame)["recall"])
         small = next(t for t in fig.data if t.marker.symbol == "circle-open")
@@ -287,7 +289,7 @@ class Navigation(unittest.TestCase):
 
     def test_old_explanation_link_opens_the_replacement_workspace(self):
         from streamlit.testing.v1 import AppTest
-        at = AppTest.from_file(str(ROOT/"app.py"))
+        at = AppTest.from_file(str(ROOT/"app.py"), default_timeout=30)
         at.query_params["workspace"] = "RF explanations"
         at.run(timeout=30)
         self.assertFalse(at.exception)
@@ -296,7 +298,7 @@ class Navigation(unittest.TestCase):
 
     def test_one_model_selector_really_filters_every_chart(self):
         from streamlit.testing.v1 import AppTest
-        at = AppTest.from_file(str(ROOT/"app.py")).run(timeout=30)
+        at = AppTest.from_file(str(ROOT/"app.py"), default_timeout=30).run(timeout=30)
         self.assertFalse(at.exception)
         self.assertEqual(len(at.multiselect), 0)
         self.assertEqual(len(at.checkbox), 7)
@@ -321,7 +323,7 @@ class Navigation(unittest.TestCase):
         from streamlit.testing.v1 import AppTest
         from model import chart_data as cd, explain as ex, finetune as ft
         from model.data import VALIDATION
-        at = AppTest.from_file(str(ROOT/"app.py")).run(timeout=30)
+        at = AppTest.from_file(str(ROOT/"app.py"), default_timeout=30).run(timeout=30)
         run = load_run(ROOT/"data/ml_binary", ROOT/"data/processed/cleaning_log.json")
         at.button(key="sort_comparison_precision_True").click().run()
         data = cd.comparison(run, VALIDATION, run.models)
@@ -351,7 +353,7 @@ class Navigation(unittest.TestCase):
     def test_navigation_cohorts_and_empty_selection(self):
         from streamlit.testing.v1 import AppTest
         from model.data import FROM_FIT, VALIDATION
-        at = AppTest.from_file(str(ROOT/"app.py")).run(timeout=30)
+        at = AppTest.from_file(str(ROOT/"app.py"), default_timeout=30).run(timeout=30)
         self.choose(at, ["Random Forest", "XGBoost"])
         at.button_group(key="workspace").set_value("Model diagnostics").run()
         self.assertFalse(at.exception)

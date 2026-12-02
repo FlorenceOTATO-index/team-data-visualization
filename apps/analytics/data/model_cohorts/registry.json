@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "models": [
+    {
+      "name": "Random Forest (refit)",
+      "file": "rf_refit_full_test_000.parquet",
+      "split": "future_period_test",
+      "coverage": "full_test",
+      "rows": 1361783,
+      "features": [
+        "Start_Lat",
+        "Start_Lng",
+        "State",
+        "Region",
+        "Timezone",
+        "Road_Type",
+        "Temperature(F)",
+        "Humidity(%)",
+        "Pressure(in)",
+        "Visibility(mi)",
+        "Wind_Speed(mph)",
+        "Precipitation(in)",
+        "Wind_Direction",
+        "Weather_Group",
+        "Weather_Windy",
+        "Amenity",
+        "Bump",
+        "Crossing",
+        "Give_Way",
+        "Junction",
+        "No_Exit",
+        "Railway",
+        "Roundabout",
+        "Station",
+        "Stop",
+        "Traffic_Calming",
+        "Traffic_Signal",
+        "Sunrise_Sunset",
+        "Start_DayOfWeek",
+        "Start_Hour",
+        "Is_Weekend",
+        "Is_Holiday",
+        "Is_Rush_Hour"
+      ],
+      "source_commit": "acaf559cf9500c5a3198e9b6ddc8bc213ef922f1",
+      "model_sha256": "3fb02740309d4c80f78c73b62971c097ec8599e2587ba39b0e9ea3cb183d831c",
+      "sha256": "94b74e53e4101479955f7db6044b12c25f7d4511d94bc97f5b8dbbf7f142689c",
+      "counts": {
+        "n": 1361783,
+        "tp": 44628,
+        "fn": 31176,
+        "fp": 386084,
+        "tn": 899895
+      },
+      "generated_utc": "2026-12-02T05:43:35.371641+00:00",
+      "method": "Original fitted pipeline predict_proba; RF argmax labels; no training or sampling",
+      "test_time_min": "2022-05-01 00:00:00",
+      "test_time_max": "2023-03-31 23:30:00",
+      "imputation_sha256": "d2d8b8e48c859f6746139a62c40eb1a7352cc7191d5f65762a5a2047d95d77fe",
+      "preprocessing_sha256": "08bdd482e98ec339d9c0c65777057fede862ce7db270b86dfac894750b26cb03",
+      "scikit_learn_version": "1.5.2",
+      "parts": [
+        {
+          "file": "rf_refit_full_test_000.parquet",
+          "sha256": "257264fa198a58cbc82b6f3229e7bc20ea7ea8332213221c27f44f100b7338a9"
+        },
+        {
+          "file": "rf_refit_full_test_001.parquet",
+          "sha256": "629fd109abaf1fe31960eed763fddeade47f885960547846ee549281f0f989a0"
+        },
+        {
+          "file": "rf_refit_full_test_002.parquet",
+          "sha256": "fca756b311d79cedc15381e1beb8b576efb711aac1f08204cf22e80ba03d1181"
+        },
+        {
+          "file": "rf_refit_full_test_003.parquet",
+          "sha256": "fd5d53346b0fea6a33aeb7c7340f3602ac900d4ad2840ca62f91c75b1d28ec1b"
+        }
+      ]
+    }
+  ]
+}

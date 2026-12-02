@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from . import explain as ex
+from .full_test import read_full_test
 
 TARGETS = ["y_true", "y_pred", "p_more_severe"]
 
@@ -38,13 +39,17 @@ def validate_frame(frame):
 
 
 def load(root: Path, explanation):
-    """RF uses its already verified SHAP cohort; optional models use an explicit registry."""
+    """Prefer full-test predictions; the archived SHAP sample is only a legacy source.
+
+    Once RF is registered, missing or invalid full-test data must never silently
+    switch its charts back to the 3,000-row explanation sample.
+    """
     cohorts, errors = {}, []
-    if explanation.ready:
+    registry = root / "data/model_cohorts/registry.json"
+    if not registry.exists() and explanation.ready:
         frame = explanation.features.join(explanation.values[TARGETS], validate="one_to_one")
         cohorts[ex.SHAP_MODEL] = Cohort(ex.SHAP_MODEL, frame,
             "Random sample of 3,000 future-period test accidents · saved RF refit predictions")
-    registry = root / "data/model_cohorts/registry.json"
     if not registry.exists():
         return cohorts, errors
     try:
@@ -62,10 +67,19 @@ def load(root: Path, explanation):
                     raise ValueError("future_period_test and source_commit metadata are required")
                 path = (registry.parent / entry["file"]).resolve()
                 path.relative_to(registry.parent.resolve())
-                frame = validate_frame(pd.read_parquet(path))
-                cohorts[name] = Cohort(name, frame, f"Future-period test · source {entry['source_commit']}")
+                if name == ex.SHAP_MODEL:
+                    frame = read_full_test(path, entry, explanation)
+                    source = f"Full future-period test · {len(frame):,} accidents · saved RF refit predictions"
+                else:
+                    frame = validate_frame(pd.read_parquet(path))
+                    source = f"Future-period test · source {entry['source_commit']}"
+                cohorts[name] = Cohort(name, frame, source)
             except (ValueError, KeyError, OSError, TypeError) as error:
                 errors.append(f"{name}: {error}")
+        if not any(entry.get("name") == ex.SHAP_MODEL for entry in meta["models"]) and explanation.ready:
+            frame = explanation.features.join(explanation.values[TARGETS], validate="one_to_one")
+            cohorts = {ex.SHAP_MODEL: Cohort(ex.SHAP_MODEL, frame,
+                "Random sample of 3,000 future-period test accidents · saved RF refit predictions"), **cohorts}
     except (ValueError, OSError, TypeError) as error:
         errors.append(f"Model-cohort registry: {error}")
     return cohorts, errors

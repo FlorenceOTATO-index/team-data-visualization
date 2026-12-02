@@ -10,30 +10,36 @@ from streamlit.testing.v1 import AppTest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from model import cohorts as co, finetune as ft
+from model import cohorts as co, finetune as ft, explain as ex
 from model.data import FROM_FIT, VALIDATION, load_run
 
 
 class VisualRevision(unittest.TestCase):
+    @staticmethod
+    def diagnostic_frame():
+        run = load_run(ROOT/"data/ml_binary", ROOT/"data/processed/cleaning_log.json")
+        explanation = ex.load_explain(ROOT/"data/ml_binary", run)
+        return co.load(ROOT, explanation)[0][ex.SHAP_MODEL].frame
+
     @staticmethod
     def chart_order(app):
         spec = json.loads(app.get("plotly_chart")[0].proto.spec)
         return spec["layout"]["yaxis"]["categoryarray"]
 
     def test_legacy_test_link_preserves_the_intended_cohort(self):
-        at = AppTest.from_file(str(ROOT/"app.py"))
+        at = AppTest.from_file(str(ROOT/"app.py"), default_timeout=30)
         at.query_params["split"] = "Chronological test"
         at.run(timeout=30)
         self.assertFalse(at.exception)
         self.assertEqual(at.button_group(key="split").value, FROM_FIT)
 
     def test_shared_link_restores_all_models_after_split_switch(self):
-        at = AppTest.from_file(str(ROOT/"app.py")).run(timeout=30)
+        at = AppTest.from_file(str(ROOT/"app.py"), default_timeout=30).run(timeout=30)
         at.button_group(key="split").set_value(FROM_FIT).run()
         chosen = [w.label for w in at.checkbox if w.key != "_models_all" and w.value]
         self.assertEqual(len(chosen), 7)
         self.assertIn("Random Forest (refit)", chosen)
-        replay = AppTest.from_file(str(ROOT/"app.py"))
+        replay = AppTest.from_file(str(ROOT/"app.py"), default_timeout=30)
         replay.query_params.update(dict(at.query_params))
         replay.run(timeout=30)
         self.assertFalse(replay.exception)
@@ -52,7 +58,7 @@ class VisualRevision(unittest.TestCase):
         self.assertIsNone(co.group_order(pd.DataFrame({"Crossing": [0, 1]}), "Crossing"))
 
     def test_calendar_order_and_manual_sort_survive_navigation(self):
-        at = AppTest.from_file(str(ROOT/"app.py")).run(timeout=30)
+        at = AppTest.from_file(str(ROOT/"app.py"), default_timeout=30).run(timeout=30)
         at.button_group(key="workspace").set_value("Model diagnostics").run()
         at.selectbox(key="impact_feature").set_value("Start_Hour").run()
         self.assertEqual(self.chart_order(at), ["00–03", "04–07", "08–11", "12–15", "16–19", "20–23"])
@@ -77,7 +83,7 @@ class VisualRevision(unittest.TestCase):
             precision = data[(data.variant == variant) & (data.column == "precision")].value.item()
             self.assertAlmostEqual(precision, tp/(tp+fp))
             self.assertAlmostEqual(ft.alert_metrics(tuning, variant)["alarms_per_10000"], fp/1_361_783*10000)
-        at = AppTest.from_file(str(ROOT/"app.py")).run(timeout=30)
+        at = AppTest.from_file(str(ROOT/"app.py"), default_timeout=30).run(timeout=30)
         at.button_group(key="workspace").set_value("RF fine-tuning").run()
         self.assertFalse(at.exception)
         cards = next(x.value for x in at.markdown if "<div class='kpi-grid" in x.value)
@@ -93,41 +99,55 @@ class VisualRevision(unittest.TestCase):
         self.assertEqual(co.group_size_options(many), {1: 12, **{n: 21-n for n in range(10, 21)}})
 
     def test_every_road_threshold_changes_groups_and_analyzed_rows(self):
-        at = AppTest.from_file(str(ROOT/"app.py")).run(timeout=30)
+        at = AppTest.from_file(str(ROOT/"app.py"), default_timeout=30).run(timeout=30)
         at.button_group(key="workspace").set_value("Model diagnostics").run()
         key = "impact_minimum_Random Forest (refit)_Road_Type"
-        self.assertEqual(at.selectbox(key=key).value, 306)
-        for minimum, groups, rows in ((1, 5, "3,000"), (306, 4, "2,994"), (515, 3, "2,688"),
-                                      (837, 2, "2,173"), (1336, 1, "1,336")):
+        frame = self.diagnostic_frame()
+        sizes = frame.Road_Type.value_counts()
+        options = co.group_size_options(sizes)
+        for minimum in options:
+            retained = sizes[sizes >= minimum].head(12)
+            groups, rows = len(retained), int(retained.sum())
             at.selectbox(key=key).set_value(minimum).run()
             self.assertFalse(at.exception)
             self.assertEqual(len(self.chart_order(at)), groups)
             scope = next(x.value for x in at.markdown if "<div class='scope-line'>" in x.value)
-            self.assertIn(f"{rows} / 3,000 saved reports", scope)
-            self.assertIn(f"{groups} / 5 groups", scope)
+            self.assertIn(f"{rows:,} / {len(frame):,} saved reports", scope)
+            self.assertIn(f"{groups} / {len(sizes[sizes > 0])} groups", scope)
 
     def test_thresholds_follow_filtered_counts_and_remember_each_feature(self):
-        at = AppTest.from_file(str(ROOT/"app.py")).run(timeout=30)
+        at = AppTest.from_file(str(ROOT/"app.py"), default_timeout=30).run(timeout=30)
         at.button_group(key="workspace").set_value("Model diagnostics").run()
         road = "impact_minimum_Random Forest (refit)_Road_Type"
         hour = "impact_minimum_Random Forest (refit)_Start_Hour"
-        at.selectbox(key=road).set_value(515).run()
+        frame = self.diagnostic_frame()
+        road_options = co.group_size_options(frame.Road_Type.value_counts())
+        hour_options = co.group_size_options(co.groups(frame, "Start_Hour").value_counts())
+        road_choice = list(road_options)[2]
+        hour_choice = list(hour_options)[2]
+        at.selectbox(key=road).set_value(road_choice).run()
         at.selectbox(key="impact_feature").set_value("Start_Hour").run()
         self.assertEqual(at.selectbox(key=hour).value, 1)
         self.assertEqual(len(self.chart_order(at)), 6)
-        at.selectbox(key=hour).set_value(473).run()
-        self.assertEqual(len(self.chart_order(at)), 4)
+        at.selectbox(key=hour).set_value(hour_choice).run()
+        self.assertEqual(len(self.chart_order(at)), hour_options[hour_choice])
         at.selectbox(key="impact_feature").set_value("Road_Type").run()
-        self.assertEqual(at.selectbox(key=road).value, 515)
+        self.assertEqual(at.selectbox(key=road).value, road_choice)
         at.multiselect(key="impact_groups_Random Forest (refit)_Road_Type").set_value(["Freeway/Expressway", "Unknown"]).run()
         self.assertFalse(at.exception)
-        self.assertEqual(at.selectbox(key=road).options, ["All · 2 groups", "306+ · 1 group"])
-        self.assertEqual(at.selectbox(key=road).value, 306)
+        filtered_sizes = frame.loc[frame.Road_Type.isin(["Freeway/Expressway", "Unknown"]), "Road_Type"].value_counts()
+        filtered_options = co.group_size_options(filtered_sizes)
+        retained = len(filtered_sizes[filtered_sizes >= road_choice].head(12))
+        expected = next((n for n, count in filtered_options.items() if count == retained), next(reversed(filtered_options)))
+        expected_labels = [f"{'All' if n == 1 else f'{n:,}+'} · {count} {'group' if count == 1 else 'groups'}"
+                           for n, count in filtered_options.items()]
+        self.assertEqual(at.selectbox(key=road).options, expected_labels)
+        self.assertEqual(at.selectbox(key=road).value, expected)
         at.button_group(key="workspace").set_value("RF fine-tuning").run()
         at.button_group(key="workspace").set_value("Model diagnostics").run()
-        self.assertEqual(at.selectbox(key=road).value, 306)
+        self.assertEqual(at.selectbox(key=road).value, expected)
         at.selectbox(key="impact_feature").set_value("Start_Hour").run()
-        self.assertEqual(at.selectbox(key=hour).value, 473)
+        self.assertEqual(at.selectbox(key=hour).value, hour_choice)
 
 
 if __name__ == "__main__":

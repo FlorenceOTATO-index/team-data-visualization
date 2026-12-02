@@ -66,6 +66,7 @@ with nav:
 with reload:
     if st.button("Reload results", width="stretch", help="Clear cached results after replacing a complete result bundle."):
         st.cache_data.clear()
+        st.cache_resource.clear()
         st.rerun()
 
 

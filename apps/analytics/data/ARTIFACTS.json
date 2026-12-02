@@ -197,6 +197,26 @@
     "rf_tuning/d2b676d/untuned_model_metrics.json": {
       "bytes": 804,
       "sha256": "11967e724edf907ac478ebba66109d1acb0c096c5dc45e23c07a27eedff42580"
+    },
+    "model_cohorts/registry.json": {
+      "sha256": "d29c072a979b8e8e7e8b7382404aa34137e3c6748819a95e0b8b055ab9fb4a4f",
+      "bytes": 2521
+    },
+    "model_cohorts/rf_refit_full_test_000.parquet": {
+      "sha256": "257264fa198a58cbc82b6f3229e7bc20ea7ea8332213221c27f44f100b7338a9",
+      "bytes": 10820345
+    },
+    "model_cohorts/rf_refit_full_test_001.parquet": {
+      "sha256": "629fd109abaf1fe31960eed763fddeade47f885960547846ee549281f0f989a0",
+      "bytes": 11038371
+    },
+    "model_cohorts/rf_refit_full_test_002.parquet": {
+      "sha256": "fca756b311d79cedc15381e1beb8b576efb711aac1f08204cf22e80ba03d1181",
+      "bytes": 11043288
+    },
+    "model_cohorts/rf_refit_full_test_003.parquet": {
+      "sha256": "fd5d53346b0fea6a33aeb7c7340f3602ac900d4ad2840ca62f91c75b1d28ec1b",
+      "bytes": 4858665
     }
   }
 }
