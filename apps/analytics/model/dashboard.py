@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import os
 from functools import partial
+from math import isfinite
 from pathlib import Path
 
 import streamlit as st
@@ -19,7 +20,7 @@ from .data import FROM_FIT, VALIDATION, BaselineRun, fingerprint, load_run
 SPLIT, MODELS = "split", "models"
 RECORD = "record"
 EVALUATION_VIEW = "evaluation_view"
-TUNING_HEIGHT = 470
+TUNING_HEIGHT = 550
 
 STYLE = """<style>
 .block-container{padding-top:2.4rem;padding-bottom:2.5rem;max-width:1700px}
@@ -45,6 +46,7 @@ STYLE = """<style>
 .kpi-note{font-size:14px;color:#4b5967;line-height:1.4;overflow-wrap:anywhere}
 .kpi-compact{gap:8px;margin:.4rem 0 .7rem}.kpi-compact .kpi-card{padding:9px 11px}
 .kpi-compact .kpi-value{font-size:28px;margin:3px 0}.kpi-compact .kpi-label,.kpi-compact .kpi-note{font-size:14px}
+.st-key-tile-finetune .kpi-label{min-height:2.8em}
 .scope-line{display:flex;flex-wrap:wrap;gap:6px 18px;color:#4b5967;font-size:14px;line-height:1.5;margin:.6rem 0 .7rem}
 .scope-line span+span{border-left:1px solid #d8dfe5;padding-left:18px}
 .block-container h3{font-size:23px;line-height:1.3;padding:.25rem 0 .35rem}
@@ -68,8 +70,8 @@ GLOSSARY = """
 - **Weighted F1**: per-class F1 weighted by class size.
 - **ROC-AUC (more severe class)**: how well the scores rank more-severe records above less-severe ones, over every
   threshold.
-- **Recall · more severe**: share of the more-severe records the model labels more severe.
-- **Precision · more severe**: share of the records labelled more severe that are more severe.
+- **Severe recall**: share of the more-severe records the model labels more severe.
+- **Alert precision**: share of the records labelled more severe that are more severe.
 - **Log loss**: penalty on the predicted class scores; lower is better.
 - **Hard-label RMSE**: root-mean-square error of the 0/1 predicted label; lower is better.
 - **Expected-label RMSE**: root-mean-square error of the predicted probability of "more severe"; lower is better (the
@@ -148,9 +150,9 @@ def tile(name: str, width="stretch"):
     return st.container(border=True, key=f"tile-{name}", width=width)
 
 
-def tile_head(takeaway: str) -> None:
-    """A chart's one-line heading: its takeaway, computed from the plotted values."""
-    st.markdown(f"<div class='dash-tile-head'><div class='dash-tile-title'>{html.escape(takeaway)}</div></div>",
+def tile_head(title: str) -> None:
+    """A short chart title; interpretation is supplied by the presenter."""
+    st.markdown(f"<div class='dash-tile-head'><div class='dash-tile-title'>{html.escape(title)}</div></div>",
                 unsafe_allow_html=True)
 
 
@@ -163,15 +165,15 @@ def _sync_models(run: BaselineRun, split: str, options: list[str]) -> None:
     prev, cur = st.session_state.get("_models_split"), st.session_state.get(MODELS)
     if cur is not None:
         if prev is not None and prev != split and set(cur) == set(cd.entries(run, prev)):
-            st.session_state[MODELS] = list(options)
+            _save_models(list(options))
         elif any(e not in options for e in cur):
-            st.session_state[MODELS] = [e for e in cur if e in options]
+            _save_models([e for e in cur if e in options])
     st.session_state["_models_split"] = split
 
 
 
 def tuning_view(run: BaselineRun, root: Path) -> None:
-    """Random Forest before vs after fine-tuning on the chronological test (the d2b676d tuning run), or "Pending"."""
+    """cuML Random Forest before vs after on the future-period test, or "Pending"."""
     t = get_tuning(root, run)
     folder = _rel(tuning_dir(root), root)
     with tile("finetune"):
@@ -185,28 +187,32 @@ def tuning_view(run: BaselineRun, root: Path) -> None:
             else:
                 st.markdown(f"**Pending** · waiting for `{folder}/`.")
             st.markdown("<div class='dash-empty'>Scores and confusion matrices of the GPU Random Forest before and "
-                        "after tuning, on the chronological test, appear here once the tuning run's output is in that "
+                        "after tuning, on the Future-period test, appear here once the tuning run's output is in that "
                         "folder. Use Reload results after updating the complete bundle.</div>", unsafe_allow_html=True)
             return
         a, b = t.metrics["after"], t.metrics["before"]
-        scope(["GPU Random Forest (cuML)", f"{a['train_rows']:,} training reports",
+        scope(["cuML RF · tuned vs defaults", f"{a['train_rows']:,} training reports",
                f"{t.test_rows:,} future-period test reports", f"{len(a['selected_features'])} features"])
         st.markdown("### Does tuning improve severe-case detection?")
-        kpis([("Tuned Macro-F1", f"{a['macro_f1']:.3f}", f"Defaults {b['macro_f1']:.3f}"),
-              ("Tuned severe-case recall", f"{a['more_severe_recall']:.1%}", f"Defaults {b['more_severe_recall']:.1%}"),
-              ("Tuned accuracy", f"{a['accuracy']:.1%}", f"Defaults {b['accuracy']:.1%}")], compact=True)
+        alerts = {variant: ft.alert_metrics(t, variant) for variant in ft.VARIANTS}
+        precision = {v: f"{m['precision']:.1%}" if isfinite(m['precision']) else "—" for v, m in alerts.items()}
+        kpis([("cuML RF · Macro-F1", f"{a['macro_f1']:.3f}", f"Defaults {b['macro_f1']:.3f}"),
+              ("cuML RF · Severe recall", f"{a['more_severe_recall']:.1%}", f"Defaults {b['more_severe_recall']:.1%}"),
+              ("cuML RF · Alert precision", precision['after'], f"Defaults {precision['before']}"),
+              ("cuML RF · False alarms / 10k", f"{alerts['after']['alarms_per_10000']:,.1f}",
+               f"Defaults {alerts['before']['alarms_per_10000']:,.1f}")], compact=True)
         for w in t.warnings:
             st.warning(w)
-        big, share, severe = ft.always_one_class(t)
+        big, share, _ = ft.always_one_class(t)
         ref = ("Accuracy", share, f"All {big.lower()}<br>{share:.3f}")
         field, asc = sort_buttons("sort_tuning", ft.VARIANT_NAMES, None)
         bars = ft.tuning_bars(t)
         metric_order = (ordered(bars[bars.variant == field], "value", asc, "metric").metric.tolist() if field else
-                        ["Macro-F1", "Recall · more severe", "Balanced accuracy", "ROC-AUC", "Accuracy"])
+                        ["Macro-F1", "Severe recall", "Alert precision", "Balanced accuracy", "ROC-AUC", "Accuracy"])
         bars = bars.assign(_order=bars.metric.map({m: i for i, m in enumerate(metric_order)})).sort_values("_order")
         chart(fg.fig_tuning(bars, "Scores", "", ft.VARIANT_NAMES, height=TUNING_HEIGHT, reference=ref),
               "tuning_bars", name="tuning_scores")
-        st.caption("Confusion matrices: top number = share of the actual class; bottom number = accident count. The same 0–100% scale is used in both.")
+        st.caption("Actual ↓ · Predicted → · Row percentages (0–100%) and report counts.")
         columns = st.columns(2, gap="large")
         for column, variant in zip(columns, ft.VARIANTS):
             with column:
@@ -214,22 +220,16 @@ def tuning_view(run: BaselineRun, root: Path) -> None:
                 matrix = ft.labelled_matrix(t, variant)
                 chart(fg.fig_confusion(matrix, cd.confusion_shares(matrix), "", "", height=280, compact=True),
                       f"tuning_matrix_{variant}", name=f"tuning_confusion_{variant}")
-        above = all(share > float(t.metrics[v]["accuracy"]) for v in ft.VARIANTS)
-        st.caption(f"Every prediction uses threshold 0.5 and only {severe:.1%} of the test accidents are more severe, so "
-                   f"calling them all {big.lower()} already scores accuracy {share:.3f} (dotted line)"
-                   + (", above both variants" if above else "") + ". Read macro-F1, balanced accuracy and recall, "
-                   "not accuracy.")
+        st.caption(f"Threshold 0.5 · Accuracy reference: all {big.lower()} ({share:.3f}).")
+    with st.expander(f"Fine-tuning checks ({len(t.checks)} passed)"):
         changed = ft.changed_params(t)
         what = ("Tuning changed " + ", ".join(f"{p} {x} → {y}" for p, x, y in changed)) if changed else "Tuning kept the defaults"
-        st.caption(f"{what}. Chosen by mean macro-F1 over {a['cv_folds']} chronological folds of the training rows "
-                   f"({t.configurations} settings scored); the test split was scored once, after the choice.")
+        st.markdown(f"{what}. Selection: mean macro-F1 over {a['cv_folds']} chronological training folds "
+                    f"({t.configurations} settings scored); test scored after selection.")
         if t.failed:
             each, shared = ft.skipped_settings(t)
-            n = len(each)
-            st.caption(f"Excluded from selection: {n} setting{'s' if n > 1 else ''} without a complete CV score "
-                       f"({ft.FAILED_REASON}): " + " · ".join(each)
-                       + (f" (all with {shared})" if shared else "") + ".")
-    with st.expander(f"Fine-tuning checks ({len(t.checks)} passed)"):
+            st.markdown(f"Excluded: {len(each)} settings with {ft.FAILED_REASON}: " + " · ".join(each)
+                        + (f" (all with {shared})" if shared else "") + ".")
         st.markdown(f"`{_rel(t.root, root)}/`, written by `scripts/ml_random_forest.py` @ `{ft.SOURCE_COMMIT}`\n"
                     + "\n".join(f"- {x}" for x in t.checks))
 
@@ -260,7 +260,7 @@ def _all_models_changed(options: list[str]) -> None:
 
 
 def filters(run: BaselineRun) -> tuple[str, list[str], str]:
-    with st.container():
+    with st.container(key="evaluation-filters"):
         cohort, choices, result = st.columns([1.1, .8, 1.6], gap="medium", vertical_alignment="bottom")
         with cohort:
             split = st.segmented_control("Evaluation data", [VALIDATION, FROM_FIT],
@@ -326,8 +326,7 @@ def roc_chart(run, split, models) -> None:
 
 
 def matrices(run, split, data) -> None:
-    st.caption("Rows = recorded class; columns = predicted class. Large number = percentage of that recorded class; "
-               "small number = accident count. All matrices use the same 0–100% color scale.")
+    st.caption("Actual ↓ · Predicted → · Row percentages (0–100%) and report counts.")
     with st.container(horizontal=True, gap="small"):
         for model in data.model:
             with tile(f"confusion-{model}", width=350):
@@ -357,9 +356,10 @@ def baseline_view(run: BaselineRun, root: Path) -> None:
                 "ROC & training": "How well do scores rank cases, and what did fitting cost?",
                 "Confusion matrices": "Which errors does each model make?"}
     st.markdown("### "+headings[view])
-    kpis([("Highest Macro-F1", f"{best.macro_f1:.3f}", best.model),
-          ("Highest severe-case recall", f"{detection.recall:.1%}", detection.model),
-          ("Highest alert precision", f"{precise.precision:.1%}", precise.model)], compact=True)
+    suffix = " (test)" if split != VALIDATION else ""
+    kpis([("Highest Macro-F1"+suffix, f"{best.macro_f1:.3f}", best.model),
+          ("Highest severe recall"+suffix, f"{detection.recall:.1%}", detection.model),
+          ("Highest alert precision"+suffix, f"{precise.precision:.1%}", precise.model)], compact=True)
     if view == "Confusion matrices":
         matrices(run, split, data)
     elif view == "ROC & training":

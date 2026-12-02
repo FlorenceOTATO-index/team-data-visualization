@@ -24,7 +24,8 @@ def rate_plot(data, metric, reference):
     support_name = "severe cases" if metric == "recall" else "alerts"
     d = data.dropna(subset=[metric]).copy()
     fig = go.Figure()
-    for low, symbol, color in ((False, "circle", fg.ACCENT), (True, "circle-open", fg.INK2)):
+    for low, symbol, color in ((False, "circle", fg.RECALL if metric == "recall" else fg.PRECISION),
+                               (True, "circle-open", fg.INK2)):
         g = d[(d[denominator] < 10) == low]
         if g.empty:
             continue
@@ -43,7 +44,7 @@ def rate_plot(data, metric, reference):
     upper = max(float(d[metric+"_high"].max()), reference if np.isfinite(reference) else 0)
     fig.update_layout(margin=dict(t=45))
     fig.update_xaxes(**fg.rate_axis(upper), tickangle=0,
-                     title="Severe-case recall (%)" if metric == "recall" else "Alert precision (%)")
+                     title="Severe recall (%)" if metric == "recall" else "Alert precision (%)")
     fig.update_yaxes(tickvals=list(data.group), ticktext=[
         f"{r['group']}<br><span style='font-size:12px'>{int(r.tp):,} / {int(r[denominator]):,} {support_name}</span>"
         for _, r in data.iterrows()])
@@ -79,16 +80,17 @@ def count_plot(data, fields):
 
 
 def scores_plot(data):
-    fields = (("mean_score", "Mean model score", fg.SECONDARY),
-              ("recorded_share", "Recorded severe share", fg.ACCENT))
+    fields = (("mean_score", "Mean model score", fg.SECONDARY, "circle"),
+              ("recorded_share", "Recorded severe share", fg.INK, "circle-open"))
     fig = go.Figure()
     x, y = [], []
     for r in data.itertuples():
         x.extend([r.recorded_share, r.mean_score, None])
         y.extend([r.group, r.group, None])
     fig.add_trace(go.Scatter(x=x, y=y, mode="lines", line=dict(color=fg.REF, width=2), showlegend=False, hoverinfo="skip"))
-    for column, name, color in fields:
-        fig.add_trace(go.Scatter(x=data[column], y=data.group, mode="markers+text", name=name, marker=dict(color=color, size=10),
+    for column, name, color, symbol in fields:
+        fig.add_trace(go.Scatter(x=data[column], y=data.group, mode="markers+text", name=name,
+            marker=dict(color=color, size=11, symbol=symbol, line_width=2),
             text=[f"{v:.1%}" for v in data[column]], textposition="top center" if column == "mean_score" else "bottom center", cliponaxis=False, textfont_size=14,
             hovertemplate="<b>%{y}</b><br>"+name+": %{x:.2%}<extra></extra>"))
     _base(fig, data.group, max(360, 140+55*len(data)))
@@ -146,24 +148,19 @@ def render(root, explanation):
         else:
             st.info("Curated individual examples are currently available for Random Forest (refit). Group diagnostics use this model's own saved predictions.")
         return
-    a, b, c = st.columns([2, 1, 1])
+    a, b, c = st.columns([2, 1, 1], vertical_alignment="bottom")
     with a:
         features = cohort.features
         if st.session_state.get("impact_feature") not in features:
             st.session_state["impact_feature"] = "Road_Type" if "Road_Type" in features else features[0]
         feature = st.selectbox("Feature context", features, key="impact_feature", format_func=ex.label)
-    with b:
-        minimum = st.number_input("Minimum group size", min_value=1, max_value=1000,
-            value=None if "impact_minimum" in st.session_state else 30, step=10,
-            key="impact_minimum", help="Applies to total reports, not the number of severe cases. Hollow rate markers flag denominators below 10.")
-    if minimum is None:
-        st.info("Enter a minimum group size to analyze the saved reports.")
-        return
-    frame = cohort.frame.assign(_group=co.groups(cohort.frame, feature))
+    group_labels = co.groups(cohort.frame, feature)
+    natural_order = co.group_order(cohort.frame, feature, group_labels)
+    frame = cohort.frame.assign(_group=group_labels)
     with c:
         st.markdown("**Refine sample**")
         with st.popover("Filter saved accidents", width="stretch"):
-            groups = sorted(frame._group.unique())
+            groups = natural_order or sorted(frame._group.unique())
             group_key = f"impact_groups_{model}_{feature}"
             keep = st.multiselect(f"{ex.label(feature)} groups", groups,
                 default=None if group_key in st.session_state else groups, key=group_key)
@@ -177,11 +174,34 @@ def render(root, explanation):
                 frame = frame.loc[frame.index.intersection(values.index[values.isin(chosen)], sort=False)]
     matched = len(frame)
     sizes = frame._group.value_counts()
-    eligible = sizes[sizes >= minimum].head(12).index
+    options = co.group_size_options(sizes)
+    minimum_key = f"impact_minimum_{model}_{feature}"
+    with b:
+        if options:
+            previous = st.session_state.get(minimum_key, st.session_state.get("impact_minimum", 30))
+            previous = previous if previous is not None else 30
+            retained = len(sizes[sizes >= previous].head(12))
+            current = next((n for n, count in options.items() if count == retained), next(reversed(options)))
+            st.session_state[minimum_key] = current
+
+            def minimum_label(value):
+                count = options[value]
+                return f"{'All' if value == 1 else f'{value:,}+'} · {count} {'group' if count == 1 else 'groups'}"
+
+            minimum = st.selectbox("Minimum reports per group", list(options), index=None,
+                key=minimum_key, format_func=minimum_label, disabled=len(options) == 1,
+                help="Thresholds use the current filtered report counts. Each option retains a different set "
+                     "of up to 12 groups. Counts include both accident classes.")
+        else:
+            st.selectbox("Minimum reports per group", [], disabled=True,
+                placeholder="No groups available", key=minimum_key+"_empty")
+            minimum = None
+    eligible = sizes[sizes >= minimum].head(12).index if minimum is not None else sizes.index[:0]
     frame = frame[frame._group.isin(eligible)]
     excluded = matched-len(frame)
     scope([model, "Future-period test cohort", f"{len(frame):,} / {len(cohort.frame):,} saved reports",
-           f"{int(frame.y_true.sum()):,} recorded severe", f"{excluded:,} excluded by group limits"])
+           f"{len(eligible)} / {len(sizes)} groups", f"{int(frame.y_true.sum()):,} recorded severe",
+           f"{excluded:,} excluded by group limits"])
     if frame.empty:
         st.info("No groups meet these filters and minimum size. Broaden the filters or lower the minimum.")
         return
@@ -191,7 +211,7 @@ def render(root, explanation):
         largest = data.loc[data.fn.idxmax()]
         insight = ("Largest share of misses", percent(largest.fn/totals['fn']) if totals['fn'] else "—",
             f"{largest['group']} · {int(largest.fn):,} / {totals['fn']:,} missed" if totals['fn'] else "No severe case was missed")
-        cards = [("Severe-case recall", percent(totals['recall']), f"{totals['tp']:,} found / {totals['severe']:,} severe"),
+        cards = [("Severe recall", percent(totals['recall']), f"{totals['tp']:,} found / {totals['severe']:,} severe"),
                  ("Missed severe reports", f"{totals['fn']:,}", "Actual severe, predicted less severe"), insight]
         title = "Where are severe accidents being missed?"
         choices, default = {"recall": "Recall", "fn": "Missed severe", "n": "Reports"}, ("recall", True)
@@ -211,8 +231,12 @@ def render(root, explanation):
         choices, default = {"mean_score": "Mean score", "recorded_share": "Actual severe", "n": "Reports"}, ("mean_score", False)
     st.markdown("### "+title)
     kpis(cards, compact=True)
-    field, asc = sort_buttons("sort_diagnostic_"+question, choices, default)
-    data = ordered(data, field, asc, "group")
+    if natural_order:
+        data = data.assign(_natural_order=data.group.map({name: i for i, name in enumerate(natural_order)}))
+        choices = {"_natural_order": "Time order" if feature in ("Start_Hour", "Start_DayOfWeek") else "Value order", **choices}
+        default = ("_natural_order", True)
+    field, asc = sort_buttons("sort_diagnostic_"+question, choices, default, context=(model, feature))
+    data = ordered(data, field, asc, "group").drop(columns="_natural_order", errors="ignore")
     left, right = st.columns(2, gap="medium")
     if question == "Detection gaps":
         with left, st.container(border=True, key="tile-impact-recall"):

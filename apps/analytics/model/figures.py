@@ -18,6 +18,9 @@ REF = "#6e7d8b"  # reference lines
 ACCENT = "#1f4e79"  # blue: primary measure / confirmed outcome
 SECONDARY = "#2d7973"  # teal: secondary measure, medium lightness
 TERTIARY = "#d47b22"  # orange: third measure, lighter than blue and teal
+SCORE_COLORS = (ACCENT, "#4a83b4", "#86afce")
+RECALL = SECONDARY
+PRECISION = "#7fbab2"
 CAUTION = "#c5741e"  # orange: false alarms
 OTHER = "#8f9499"  # neutral reference / untuned configuration
 DARK_INK = "#111827"  # readable labels inside light bars
@@ -71,7 +74,7 @@ def mark_style(family: str, refit: bool) -> dict:
 
 
 def fmt(value: float, digits: int = 3) -> str:
-    return f"{value:.{digits}f}"
+    return f"{value:.{digits}f}" if np.isfinite(value) else "—"
 
 
 def _title(title: str, subtitle: str) -> str:
@@ -117,9 +120,9 @@ def fig_confusion(cm: pd.DataFrame, shares: pd.DataFrame, title: str, subtitle: 
                 showarrow=False, align="center", font=dict(color=cell_ink(z[i, j])))
     _style(fig, title, subtitle, height)
     fig.update_layout(margin=dict(l=4 if compact else 12, r=4 if compact else 12, t=6 if compact else 14, b=6 if compact else 78))
-    fig.update_xaxes(type="category", title=None if compact else "Predicted class", tickangle=0,
+    fig.update_xaxes(type="category", title="Predicted →" if compact else "Predicted class", tickangle=0,
                      tickfont=dict(color=INK, size=15 if compact else 17), title_standoff=16)
-    fig.update_yaxes(type="category", autorange="reversed", title=None if compact else "Actual class",
+    fig.update_yaxes(type="category", autorange="reversed", title="Actual ↓" if compact else "Actual class",
                      tickfont=dict(color=INK, size=15 if compact else 17), title_standoff=14)
     return fig
 
@@ -144,7 +147,7 @@ def fig_tuning(d: pd.DataFrame, title: str, subtitle: str, names: dict, height: 
     """Before vs after fine-tuning: grouped bars from zero per metric (rows metric, variant, value), value at the bar end.
 
     ``reference`` = (metric, value, label) draws a dotted line across that metric's row, e.g. the accuracy of calling
-    every accident less severe. That row's values move inside the bar ends so the line never crosses them."""
+    every accident less severe. Its baseline value appears in the row label, and bar values move inside the ends."""
     cats = list(dict.fromkeys(d["metric"]))
     ref_row = cats.index(reference[0]) if reference and reference[0] in cats else None
     fig = go.Figure()
@@ -161,15 +164,20 @@ def fig_tuning(d: pd.DataFrame, title: str, subtitle: str, names: dict, height: 
             hovertemplate="<b>%{y}</b> · %{customdata[0]}: %{customdata[1]}<extra></extra>"))
     _style(fig, title, subtitle, height)
     _grouped(fig, cats)
+    labels = [name.replace("Balanced accuracy", "Balanced<br>accuracy") for name in cats]
     if ref_row is not None:
-        _, x, label = reference
+        _, x, _ = reference
         fig.add_shape(type="line", x0=x, x1=x, y0=ref_row - 0.46, y1=ref_row + 0.46, xref="x", yref="y",
                       line=dict(color=INK, width=1.5, dash="dot"))
-        fig.add_annotation(x=x, y=ref_row - 0.46, xref="x", yref="y", text=label, showarrow=False, xanchor="right",
-                           yanchor="bottom", xshift=-4, align="right", font=dict(color=INK, size=15))
+        labels[ref_row] += f"<br><span style='font-size:12px'>Baseline {x:.3f}</span>"
         fig.update_layout(uniformtext=dict(minsize=16, mode="show"))  # Plotly would shrink the inside values to fit
-    fig.update_layout(showlegend=True, margin=dict(b=95), legend=dict(orientation="h", x=0, xanchor="left", y=-0.23, yanchor="top",
-                                                   font=dict(color=INK, size=16), bgcolor="rgba(0,0,0,0)"))
+    fig.update_xaxes(title="Metric score (0–1)", title_font_size=14, tickvals=[0, .5, 1],
+                     tickformat=".1f", tickfont_size=13, tickangle=0, automargin=False)
+    fig.update_yaxes(tickvals=cats, ticktext=labels, tickfont_size=14, automargin=False)
+    fig.update_layout(showlegend=True, margin=dict(l=108, r=44, t=58 if title else 16, b=118, autoexpand=False),
+                      legend=dict(orientation="h", x=0, xref="container", xanchor="left", y=0,
+                                  yref="container", yanchor="bottom", font=dict(color=INK, size=15),
+                                  bgcolor="rgba(0,0,0,0)"))
     return fig
 
 

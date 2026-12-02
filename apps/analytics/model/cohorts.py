@@ -98,6 +98,37 @@ def counts(frame):
             "fp": int((~actual & predicted).sum()), "tn": int((~actual & ~predicted).sum())}
 
 
+def group_order(frame, feature, labels=None):
+    """Calendar/numeric order from the full cohort; nominal and flag groups have no natural order."""
+    labels = groups(frame, feature) if labels is None else labels
+    present = set(labels)
+    if feature == "Start_DayOfWeek":
+        order = [*ex.DAYS, "Missing"]
+    elif feature == "Start_Hour":
+        order = ["00–03", "04–07", "08–11", "12–15", "16–19", "20–23", "Missing"]
+    elif pd.api.types.is_numeric_dtype(frame[feature]) and not set(frame[feature].dropna()) <= {0, 1}:
+        values = pd.to_numeric(frame[feature], errors="coerce").replace([np.inf, -np.inf], np.nan)
+        bounds = pd.DataFrame({"group": labels, "value": values}).dropna(subset=["value"])
+        order = bounds.groupby("group", sort=False).value.min().sort_values(kind="stable").index.tolist()
+        if "Missing" in present:
+            order.append("Missing")
+    else:
+        return None
+    return [group for group in order if group in present]
+
+
+def group_size_options(sizes, limit=12):
+    """Minimum report counts that each retain a different, nonempty set of displayed groups."""
+    sizes = sizes[sizes > 0].sort_values(ascending=False, kind="stable")
+    options, previous = {}, None
+    for minimum in sorted({1, *map(int, sizes)}):
+        groups = tuple(sizes[sizes >= minimum].head(limit).index)
+        if groups and groups != previous:
+            options[minimum] = len(groups)
+            previous = groups
+    return options
+
+
 def wilson(successes, total):
     """95% Wilson interval; undefined proportions remain NaN, never a fabricated zero."""
     if not total:

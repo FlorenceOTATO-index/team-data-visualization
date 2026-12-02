@@ -21,6 +21,9 @@ html{font-size:17px}
 [data-testid="stWidgetLabel"] p{font-size:1rem;font-weight:600}
 [data-testid="stCaptionContainer"]{font-size:.9rem;line-height:1.5}
 .board-title{font-size:1.5rem;font-weight:650;line-height:1.2;margin:0}
+@media(max-width:1100px){
+.st-key-evaluation-filters [data-testid="stHorizontalBlock"]>[data-testid="stColumn"]:last-child{flex:1 1 100%!important;width:100%!important}
+}
 @media(max-width:700px){
 .board-title{font-size:1.55rem}.block-container{padding-left:1rem;padding-right:1rem}
 [role="radiogroup"]{flex-wrap:wrap!important;overflow:visible!important;gap:4px!important}
@@ -40,13 +43,15 @@ if st.query_params.get("workspace") in ("RF explanations", "RF diagnostics", "Fe
     st.rerun()
 
 # Remove obsolete focus/ranking controls from previously shared links.
-for key in ("model", "metric", "view"):
+for key in ("model", "metric", "view", "explanation_view"):
     if key in st.query_params:
         del st.query_params[key]
 if st.query_params.get("workspace") not in (*VIEWS, None):
     st.query_params["workspace"] = VIEWS[0]
 if st.query_params.get("split") == "Chronological test":
+    st.session_state[ml.SPLIT] = ml.FROM_FIT
     st.query_params["split"] = "Future-period test"
+    st.rerun()
 for key in ({ml.SPLIT, ml.MODELS, ml.RECORD, ml.EVALUATION_VIEW, "diagnostic_view"} |
             {key for key in st.session_state if key.startswith("impact_")}):
     if key in st.session_state:
