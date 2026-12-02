@@ -9,9 +9,10 @@ def _set_order(key, column, ascending):
     st.session_state[key] = (column, ascending)
 
 
-def sort_buttons(key, choices, default):
+def sort_buttons(key, choices, default, context=None):
     """One compact ↑ and ↓ button beside each series label. No extra menu."""
-    state = st.session_state.get(key, default)
+    state_key = key if context is None else f"{key}:{context}"
+    state = st.session_state.get(state_key, default)
     column, ascending = state if state else (None, None)
     if column not in choices and default:
         column, ascending = default
@@ -23,7 +24,7 @@ def sort_buttons(key, choices, default):
                     st.button(symbol, key=f"{key}_{field}_{asc}", width=34,
                               type="primary" if column == field and ascending == asc else "secondary",
                               help=f"Sort {label}: {'low to high' if asc else 'high to low'}",
-                              on_click=partial(_set_order, key, field, asc))
+                              on_click=partial(_set_order, state_key, field, asc))
     return column, ascending
 
 

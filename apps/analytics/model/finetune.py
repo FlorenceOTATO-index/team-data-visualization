@@ -46,9 +46,9 @@ PARAM_NAMES = ("n_estimators", "max_depth", "min_samples_leaf", "max_features")
 UNTUNED_PARAMS = {"n_estimators": 100, "max_depth": 16, "min_samples_leaf": 1, "max_features": "sqrt"}
 # Shown, in this order. RMSE of the 0/1 label is sqrt(1 - accuracy), so it adds nothing to the chart; it is only checked.
 SHOWN = (("macro_f1", "Macro-F1"), ("balanced_accuracy", "Balanced accuracy"), ("roc_auc", "ROC-AUC"),
-         ("more_severe_recall", "Recall · more severe"), ("accuracy", "Accuracy"))
+         ("more_severe_recall", "Severe recall"), ("precision", "Alert precision"), ("accuracy", "Accuracy"))
 VARIANTS = ("before", "after")
-VARIANT_NAMES = {"before": "Before · cuML defaults", "after": "After · tuned"}
+VARIANT_NAMES = {"before": "cuML RF · defaults", "after": "cuML RF · tuned"}
 COUNT_SETTINGS = ("n_estimators", "max_depth", "min_samples_leaf")
 SETTING_WORDS = {"n_estimators": "{} trees", "max_depth": "depth {}", "min_samples_leaf": "leaf {}",
                  "max_features": "max_features {}"}
@@ -272,9 +272,20 @@ def _check(t: TuningRun, b: BaselineRun | None) -> None:
                               f"{c['chronological_test_sample']:,} chronological test rows.")
 
 
+def alert_metrics(t: TuningRun, variant: str) -> dict:
+    """Alert reliability and review workload from the verified confusion counts."""
+    matrix = t.matrices[variant]
+    tp = int(matrix.loc[CLASS_KEYS[1], CLASS_KEYS[1]])
+    fp = int(matrix.loc[CLASS_KEYS[0], CLASS_KEYS[1]])
+    rows, alerts = int(matrix.to_numpy().sum()), tp+fp
+    return {"precision": tp/alerts if alerts else np.nan,
+            "alarms_per_10000": fp/rows*10000 if rows else np.nan}
+
+
 def tuning_bars(t: TuningRun) -> pd.DataFrame:
-    """Long rows (metric, column, variant, value) for the chart, values copied from the two metrics files."""
-    return pd.DataFrame([{"metric": label, "column": k, "variant": v, "value": float(t.metrics[v][k])}
+    """Saved metrics plus precision computed from the verified confusion matrices."""
+    values = {v: {**t.metrics[v], **alert_metrics(t, v)} for v in VARIANTS}
+    return pd.DataFrame([{"metric": label, "column": k, "variant": v, "value": float(values[v][k])}
                          for k, label in SHOWN for v in VARIANTS])
 
 
