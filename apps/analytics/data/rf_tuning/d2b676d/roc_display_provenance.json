@@ -1,0 +1,12 @@
+{
+  "source_sha256": "bdc3df55d9dfbb820b8f825f015b4a878c3fe58d7b9b37ab2a568944b43a171e",
+  "source_points": 392745,
+  "retained_points": 906,
+  "method": "Ramer-Douglas-Peucker in FPR/TPR space; retained original vertices and endpoints. No synthetic predictions.",
+  "max_perpendicular_distance": 0.0001,
+  "source_auc": 0.6990736586188181,
+  "retained_auc": 0.6990732184006754,
+  "metrics_auc": 0.699073658618818,
+  "absolute_auc_error": 4.402181426055307e-07,
+  "max_auc_error": 1e-06
+}

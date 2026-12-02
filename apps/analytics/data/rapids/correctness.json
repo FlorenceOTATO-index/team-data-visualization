@@ -1,0 +1,517 @@
+{
+  "all_passed": true,
+  "integer_counts_and_keys": "exact equality",
+  "float_tolerances": {
+    "rtol": 1e-06,
+    "atol": 1e-05
+  },
+  "checks": [
+    {
+      "task": "dashboard_cube",
+      "correct": true,
+      "result_rows": 9026,
+      "columns": {
+        "State": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Weather_Group": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Start_Hour": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Severity": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "n": {
+          "comparison": "exact",
+          "equal": true
+        }
+      },
+      "cpu_result_digest": "69a02a7803686acc02860a9434943e4041adb344bde838461cb66d18dd7195c8",
+      "gpu_result_digest": "69a02a7803686acc02860a9434943e4041adb344bde838461cb66d18dd7195c8",
+      "n_rows": 100000
+    },
+    {
+      "task": "weather_statistics",
+      "correct": true,
+      "result_rows": 8,
+      "columns": {
+        "Weather_Group": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "temperature_n": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "temperature_mean_f": {
+          "comparison": "allclose",
+          "max_absolute_error": 0.0,
+          "rtol": 1e-06,
+          "atol": 1e-05,
+          "null_masks_equal": true
+        },
+        "visibility_n": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "visibility_mean_mi": {
+          "comparison": "allclose",
+          "max_absolute_error": 0.0,
+          "rtol": 1e-06,
+          "atol": 1e-05,
+          "null_masks_equal": true
+        }
+      },
+      "cpu_result_digest": "3b989c5e473f5ca080a5d1408f54d03b805238d3d3ec6bcb454010d386c0122c",
+      "gpu_result_digest": "3b989c5e473f5ca080a5d1408f54d03b805238d3d3ec6bcb454010d386c0122c",
+      "n_rows": 100000
+    },
+    {
+      "task": "low_visibility_severe_filter",
+      "correct": true,
+      "result_rows": 914,
+      "columns": {
+        "Event_Key": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Start_Time": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "State": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Severity": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Visibility(mi)": {
+          "comparison": "allclose",
+          "max_absolute_error": 0.0,
+          "rtol": 1e-06,
+          "atol": 1e-05,
+          "null_masks_equal": true
+        }
+      },
+      "cpu_result_digest": "885ecaa9eabb148272a9db759f16b7f31fa61608ed44c02312538014a2ff330e",
+      "gpu_result_digest": "885ecaa9eabb148272a9db759f16b7f31fa61608ed44c02312538014a2ff330e",
+      "n_rows": 100000
+    },
+    {
+      "task": "monthly_counts",
+      "correct": true,
+      "result_rows": 275,
+      "columns": {
+        "year": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "month": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Severity": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "n": {
+          "comparison": "exact",
+          "equal": true
+        }
+      },
+      "cpu_result_digest": "6918eaa358a00df3d5e14cb9569d2e10eff813ee26956a036e8992f292bba3d2",
+      "gpu_result_digest": "6918eaa358a00df3d5e14cb9569d2e10eff813ee26956a036e8992f292bba3d2",
+      "n_rows": 100000
+    },
+    {
+      "task": "event_key_deduplication",
+      "correct": true,
+      "result_rows": 99825,
+      "columns": {
+        "Event_Key": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Severity": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Start_Time": {
+          "comparison": "exact",
+          "equal": true
+        }
+      },
+      "cpu_result_digest": "d5027dff92461c0a66d3ea406c017bf0dfe1971a5ecd59fef056f1eedf58ffde",
+      "gpu_result_digest": "d5027dff92461c0a66d3ea406c017bf0dfe1971a5ecd59fef056f1eedf58ffde",
+      "n_rows": 100000
+    },
+    {
+      "task": "chronological_sort",
+      "correct": true,
+      "result_rows": 100000,
+      "columns": {
+        "Start_Time": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Event_Key": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Severity": {
+          "comparison": "exact",
+          "equal": true
+        }
+      },
+      "cpu_result_digest": "81746b9d282b6b13e2cb00fa072c9c536a34c2d7f75d6d4223ad92aba631d2cf",
+      "gpu_result_digest": "81746b9d282b6b13e2cb00fa072c9c536a34c2d7f75d6d4223ad92aba631d2cf",
+      "n_rows": 100000
+    },
+    {
+      "task": "dashboard_cube",
+      "correct": true,
+      "result_rows": 17001,
+      "columns": {
+        "State": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Weather_Group": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Start_Hour": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Severity": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "n": {
+          "comparison": "exact",
+          "equal": true
+        }
+      },
+      "cpu_result_digest": "80f4b2da91171f8ce4fac9b51483f43ce286579f101e4461ad41513fc26958b1",
+      "gpu_result_digest": "80f4b2da91171f8ce4fac9b51483f43ce286579f101e4461ad41513fc26958b1",
+      "n_rows": 1000000
+    },
+    {
+      "task": "weather_statistics",
+      "correct": true,
+      "result_rows": 9,
+      "columns": {
+        "Weather_Group": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "temperature_n": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "temperature_mean_f": {
+          "comparison": "allclose",
+          "max_absolute_error": 0.0,
+          "rtol": 1e-06,
+          "atol": 1e-05,
+          "null_masks_equal": true
+        },
+        "visibility_n": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "visibility_mean_mi": {
+          "comparison": "allclose",
+          "max_absolute_error": 0.0,
+          "rtol": 1e-06,
+          "atol": 1e-05,
+          "null_masks_equal": true
+        }
+      },
+      "cpu_result_digest": "c95ef8c5e6f68ace9e9d51d1528ce9282a370f2f400095e112d6116c4deacc78",
+      "gpu_result_digest": "c95ef8c5e6f68ace9e9d51d1528ce9282a370f2f400095e112d6116c4deacc78",
+      "n_rows": 1000000
+    },
+    {
+      "task": "low_visibility_severe_filter",
+      "correct": true,
+      "result_rows": 9132,
+      "columns": {
+        "Event_Key": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Start_Time": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "State": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Severity": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Visibility(mi)": {
+          "comparison": "allclose",
+          "max_absolute_error": 0.0,
+          "rtol": 1e-06,
+          "atol": 1e-05,
+          "null_masks_equal": true
+        }
+      },
+      "cpu_result_digest": "85516aa5c4907d93b0b66aa9c90c9c580ed34f087f805f89a6e0de273f58f7ee",
+      "gpu_result_digest": "85516aa5c4907d93b0b66aa9c90c9c580ed34f087f805f89a6e0de273f58f7ee",
+      "n_rows": 1000000
+    },
+    {
+      "task": "monthly_counts",
+      "correct": true,
+      "result_rows": 327,
+      "columns": {
+        "year": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "month": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Severity": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "n": {
+          "comparison": "exact",
+          "equal": true
+        }
+      },
+      "cpu_result_digest": "7754b406b1af52b6aaa34a50f74b02d74e8e56978542d3e1137c0cb62e213314",
+      "gpu_result_digest": "7754b406b1af52b6aaa34a50f74b02d74e8e56978542d3e1137c0cb62e213314",
+      "n_rows": 1000000
+    },
+    {
+      "task": "event_key_deduplication",
+      "correct": true,
+      "result_rows": 985006,
+      "columns": {
+        "Event_Key": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Severity": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Start_Time": {
+          "comparison": "exact",
+          "equal": true
+        }
+      },
+      "cpu_result_digest": "e5b7feaf27ac4e57af425fe81fcfd3235b9f1f495154d015b182f8f04fdb8b57",
+      "gpu_result_digest": "e5b7feaf27ac4e57af425fe81fcfd3235b9f1f495154d015b182f8f04fdb8b57",
+      "n_rows": 1000000
+    },
+    {
+      "task": "chronological_sort",
+      "correct": true,
+      "result_rows": 1000000,
+      "columns": {
+        "Start_Time": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Event_Key": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Severity": {
+          "comparison": "exact",
+          "equal": true
+        }
+      },
+      "cpu_result_digest": "368467d2d55091c65635e2392162f8694b3cb97484d92e100824582a0db45a29",
+      "gpu_result_digest": "368467d2d55091c65635e2392162f8694b3cb97484d92e100824582a0db45a29",
+      "n_rows": 1000000
+    },
+    {
+      "task": "dashboard_cube",
+      "correct": true,
+      "result_rows": 23211,
+      "columns": {
+        "State": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Weather_Group": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Start_Hour": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Severity": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "n": {
+          "comparison": "exact",
+          "equal": true
+        }
+      },
+      "cpu_result_digest": "988e99a1f0da19df6d37b1b4e077c68d79e079a3b1515a7b74eeb38d61cf7fc3",
+      "gpu_result_digest": "988e99a1f0da19df6d37b1b4e077c68d79e079a3b1515a7b74eeb38d61cf7fc3",
+      "n_rows": 7610699
+    },
+    {
+      "task": "weather_statistics",
+      "correct": true,
+      "result_rows": 9,
+      "columns": {
+        "Weather_Group": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "temperature_n": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "temperature_mean_f": {
+          "comparison": "allclose",
+          "max_absolute_error": 2.1316282072803006e-14,
+          "rtol": 1e-06,
+          "atol": 1e-05,
+          "null_masks_equal": true
+        },
+        "visibility_n": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "visibility_mean_mi": {
+          "comparison": "allclose",
+          "max_absolute_error": 0.0,
+          "rtol": 1e-06,
+          "atol": 1e-05,
+          "null_masks_equal": true
+        }
+      },
+      "cpu_result_digest": "2b507b0451842dfa4824315000b08b8cf5e063398ed79cd6a542b5df893dd5b1",
+      "gpu_result_digest": "63c8683f0c1dd3cfc14c6b258478d161d71c7f00eff95295355fc266673ccd73",
+      "n_rows": 7610699
+    },
+    {
+      "task": "low_visibility_severe_filter",
+      "correct": true,
+      "result_rows": 69397,
+      "columns": {
+        "Event_Key": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Start_Time": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "State": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Severity": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Visibility(mi)": {
+          "comparison": "allclose",
+          "max_absolute_error": 0.0,
+          "rtol": 1e-06,
+          "atol": 1e-05,
+          "null_masks_equal": true
+        }
+      },
+      "cpu_result_digest": "d35adf0a0a453fcb097736a01b98f94ad89cbacdd4b3dc08e391d28216225add",
+      "gpu_result_digest": "d35adf0a0a453fcb097736a01b98f94ad89cbacdd4b3dc08e391d28216225add",
+      "n_rows": 7610699
+    },
+    {
+      "task": "monthly_counts",
+      "correct": true,
+      "result_rows": 333,
+      "columns": {
+        "year": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "month": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Severity": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "n": {
+          "comparison": "exact",
+          "equal": true
+        }
+      },
+      "cpu_result_digest": "11bd3791838167cf4b52ff6d8b819e58b2e499faf6524ae0d2c18a77c26336a1",
+      "gpu_result_digest": "11bd3791838167cf4b52ff6d8b819e58b2e499faf6524ae0d2c18a77c26336a1",
+      "n_rows": 7610699
+    },
+    {
+      "task": "event_key_deduplication",
+      "correct": true,
+      "result_rows": 7000229,
+      "columns": {
+        "Event_Key": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Severity": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Start_Time": {
+          "comparison": "exact",
+          "equal": true
+        }
+      },
+      "cpu_result_digest": "cebecbf0c359eb411e7d83cf1023d983c1cea95e1017accdeff4f0d34f4fd813",
+      "gpu_result_digest": "cebecbf0c359eb411e7d83cf1023d983c1cea95e1017accdeff4f0d34f4fd813",
+      "n_rows": 7610699
+    },
+    {
+      "task": "chronological_sort",
+      "correct": true,
+      "result_rows": 7610699,
+      "columns": {
+        "Start_Time": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Event_Key": {
+          "comparison": "exact",
+          "equal": true
+        },
+        "Severity": {
+          "comparison": "exact",
+          "equal": true
+        }
+      },
+      "cpu_result_digest": "b25b34364bcdab316a495d120b226f4d5016158f0e11c249fb4b9400b07c88ba",
+      "gpu_result_digest": "b25b34364bcdab316a495d120b226f4d5016158f0e11c249fb4b9400b07c88ba",
+      "n_rows": 7610699
+    }
+  ]
+}

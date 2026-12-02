@@ -1,0 +1,44 @@
+{
+  "model": "Random Forest",
+  "role": "selected_refit",
+  "model_path": "[run-directory]",
+  "model_sha256": "3fb02740309d4c80f78c73b62971c097ec8599e2587ba39b0e9ea3cb183d831c",
+  "estimator": "RandomForestClassifier",
+  "method": "shap.TreeExplainer(tree_path_dependent)",
+  "output_scale": "probability (forest-averaged predict_proba)",
+  "class_index": 1,
+  "explained_class": "more_severe_3_4 (label 1)",
+  "target": "binary: Severity 1-2 -> 0, 3-4 -> 1",
+  "base_value": 0.4999999999999646,
+  "base_value_meaning": "expected model output under tree-path-dependent training cover weights; no background data set",
+  "test_rows": 1361783,
+  "cohort_rows": 3000,
+  "local_rows": 20,
+  "cohort_selection": "seeded uniform random draw without replacement from all 1,361,783 chronological test rows (numpy default_rng seed 230)",
+  "local_selection": "seeded random draw of 10 rows per true class from the cohort; not hand-picked",
+  "additivity_max_abs_error": 2.1012080964055713e-12,
+  "parallelism": {
+    "start_method": "fork (copy-on-write explainer)",
+    "procs": 16,
+    "chunk_rows": 10,
+    "wall_seconds_this_run": 3707.6,
+    "worker_seconds_this_run": 58199.9,
+    "rows_explained_this_run": 3000
+  },
+  "data_path": "[run-directory]",
+  "stats_path": "[run-directory]",
+  "versions": {
+    "shap": "0.54.1",
+    "scikit-learn": "1.5.2",
+    "numpy": "2.2.6",
+    "pandas": "2.2.3"
+  },
+  "started_utc": "2026-11-30T01:22:38Z",
+  "finished_utc": "2026-11-30T02:24:48Z",
+  "outputs": [
+    "shap_global_importance.csv",
+    "shap_local_explanations.csv",
+    "shap_cohort_values.parquet",
+    "shap_cohort_features.parquet"
+  ]
+}
